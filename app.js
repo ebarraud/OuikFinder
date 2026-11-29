@@ -101,6 +101,33 @@
     $("loading").hidden = true;
   }
 
+  // ---------- suivi de la lecture des groupes Ouik ----------
+  const ouik = { pending: false, done: false, start: 0, fresh: new Set(), timer: null };
+  const secs = () => Math.round((Date.now() - ouik.start) / 1000);
+  function ouikTick() {
+    if (!ouik.pending) return;
+    $("ouikText").textContent = `Recherche des groupes Ouik… ${secs()} s`;
+    $("ouikProgress").style.width = `${Math.min(95, (secs() / 60) * 100)}%`;
+    $("heroStatus").textContent = `⏳ Meilleur prix provisoire · je cherche encore des groupes Ouik… ${secs()} s`;
+  }
+  function ouikBar(mode, n = 0, status = "") {
+    const bar = $("ouikBar"), go = $("ouikGo");
+    clearInterval(ouik.timer); clearTimeout(ouik.hide);
+    bar.className = "ouikbar" + (mode === "pending" ? "" : ` done ${mode}`);
+    bar.hidden = mode === "off";
+    go.hidden = mode !== "found";
+    if (mode === "pending") { ouikTick(); ouik.timer = setInterval(ouikTick, 1000); return; }
+    if (mode === "found") $("ouikText").textContent = `${n} groupe${n > 1 ? "s" : ""} Ouik trouvé${n > 1 ? "s" : ""} pour ta date`;
+    if (mode === "none") $("ouikText").textContent = "Aucun groupe Ouik pour ta date pour l'instant";
+    if (mode === "err") $("ouikText").textContent = `Groupes Ouik non vérifiés : ${status || "pas de réponse"}`;
+    if (mode !== "found") ouik.hide = setTimeout(() => { bar.hidden = true; }, mode === "err" ? 10000 : 6000);
+  }
+  $("ouikGo").addEventListener("click", () => {
+    const t = document.querySelector("#results .fresh") || $("links");
+    t.scrollIntoView({ behavior: "smooth", block: "center" });
+    setTimeout(() => { $("ouikBar").hidden = true; }, 800);
+  });
+
   // ---------- recherche ----------
   let searchId = 0;
   async function search() {
@@ -109,6 +136,8 @@
     toast("");
     $("go").disabled = true;
     startLoading();
+    ouik.pending = false; ouik.done = false; ouikBar("off");
+    $("heroNew").hidden = true;
     const q = `date=${state.date}&days=${state.days}&skiers=${state.skiers}`;
     const id = ++searchId;
     // Ouikalendar (lu par la VM) est lent : on le lance à part et on l'ajoute dès qu'il arrive
@@ -118,10 +147,9 @@
       const j = await r.json();
       if (!r.ok) throw new Error(j.error || `erreur ${r.status}`);
       stopLoading();
-      render(j);
-      const vs = $("vmStatus");
-      vs.hidden = false; vs.classList.remove("done");
-      $("vmText").textContent = "Lecture de Ouikalendar en cours (jusqu'à 1 min)… les groupes s'ajouteront ici.";
+      ouik.pending = true; ouik.done = false; ouik.start = Date.now(); ouik.fresh = new Set();
+      const before = render(j);
+      ouikBar("pending");
       const v = await vm;
       if (id !== searchId) return;
       const n = (v.links || []).length;
@@ -129,11 +157,16 @@
       j.options = [...(j.options || []), ...(v.options || [])].sort((a, b) => a.total - b.total);
       const c = (j.consulted || []).find((x) => /Ouikalendar/.test(x.name));
       if (c) { c.status = v.status || "erreur"; c.found = n; }
-      render(j);
-      vs.classList.add("done");
-      $("vmText").textContent = /^ok/.test(v.status || "")
-        ? (n ? `Ouikalendar : ${n} groupe${n > 1 ? "s" : ""} trouvé${n > 1 ? "s" : ""} pour ta date, ajouté${n > 1 ? "s" : ""} ci-dessous.` : "Ouikalendar : aucun groupe pour ta date.")
-        : `Ouikalendar n'a pas répondu (${v.status || "erreur"}).`;
+      ouik.pending = false; ouik.done = /^ok/.test(v.status || "");
+      ouik.fresh = new Set([...(v.options || []).map((o) => o.url), ...(v.links || []).map((l) => l.ouikLink)].filter(Boolean));
+      const after = render(j);
+      // un groupe trouvé fait baisser le meilleur prix : on le montre
+      if (before && after && after.kind === "join" && after.url !== before.url && after.total < before.total) {
+        $("heroNew").textContent = `Nouveau : ${after.captain ? `groupe de ${after.captain}` : "groupe Ouik"}, −${euro(before.total - after.total)}`;
+        $("heroNew").hidden = false;
+        const h = $("hero"); h.classList.remove("flash"); void h.offsetWidth; h.classList.add("flash");
+      }
+      ouikBar(!ouik.done ? "err" : n ? "found" : "none", n, v.status);
     } catch (err) {
       stopLoading();
       toast(`La recherche n'a pas abouti (${err.message}). Vérifie ta connexion et réessaie.`);
@@ -252,6 +285,10 @@
 
     // meilleur prix disponible maintenant
     const period = days > 1 ? `du ${fr(date, { day: "numeric", month: "short" })} au ${fr(addDays(date, days - 1), { day: "numeric", month: "short" })}` : `le ${longDate(date)}`;
+    const hs = $("heroStatus");
+    hs.hidden = !ouik.pending && !ouik.done;
+    hs.className = "hero-status" + (ouik.done ? " ok" : "");
+    if (ouik.pending) ouikTick(); else if (ouik.done) hs.textContent = "✓ Meilleur prix confirmé · groupes Ouik vérifiés";
     $("heroKicker").textContent = `Disponible tout de suite ${period}${skiers > 1 ? ` · ${skiers} skieurs` : ""}`;
     $("heroPrice").textContent = best ? euro(best.total) : "–";
     $("heroLabel").textContent = best ? best.label : "Aucun prix disponible";
@@ -278,9 +315,9 @@
       if (o.kind === "ouik8") return skiers >= 4 ? `Complète ton groupe Ouik jusqu'à 8 personnes (${8 - skiers} de plus), ou rejoins un groupe de 8.` : "Rejoins un groupe Ouik qui sera complet à 8, ou crée-le et partage le lien.";
       return o.note || o.label;
     };
-    $("actionsCard").hidden = !actions.length && !grow.length;
+    $("actionsCard").hidden = !actions.length && !grow.length && !ouik.pending;
     const growLis = grow.map((o) => {
-      const li = el("li", "opt opt-grow");
+      const li = el("li", "opt opt-grow" + (ouik.fresh.has(o.url) ? " fresh" : ""));
       const who = o.captain ? `le groupe de ${o.captain}` : "ce groupe";
       const missing = o.need ? Math.max(1, o.need - o.members - skiers) : null;
       li.append(el("span", "opt-label", `Rejoins ${who} (${o.members} inscrit${o.members > 1 ? "s" : ""}) et attends qu'il grossisse`));
@@ -320,6 +357,8 @@
       return li;
     }));
 
+    if (ouik.pending) $("actions").prepend(el("li", "skel", "Groupes Ouik en cours de lecture… un groupe existant peut apparaître ici."));
+
     // autres options disponibles tout de suite
     const others = ready.slice(1).filter((o) => !grow.includes(o));
     $("othersCard").hidden = !others.length;
@@ -340,7 +379,9 @@
     const links = j.links || [];
     $("linkCount").textContent = links.length;
     const box = $("links");
-    if (!links.length) {
+    if (!links.length && ouik.pending) {
+      box.replaceChildren(el("div", "skel", "Groupes Ouik en cours de lecture…"));
+    } else if (!links.length) {
       const e = el("div", "empty");
       e.append(el("p", "", "Aucun groupe ouvert trouvé pour ces dates pour l'instant. Les groupes apparaissent souvent quelques jours avant : relance la recherche plus tard, ou lance le tien."));
       const row = el("div", "row");
@@ -352,8 +393,9 @@
       box.replaceChildren(e);
     } else {
       const tpl = $("linkTpl");
-      box.replaceChildren(...links.map((l) => {
+      box.replaceChildren(...(ouik.pending ? [el("div", "skel", "Groupes Ouik en cours de lecture…")] : []), ...links.map((l) => {
         const n = tpl.content.firstElementChild.cloneNode(true);
+        if (l.ouikLink && ouik.fresh.has(l.ouikLink)) n.classList.add("fresh");
         const b = n.querySelector(".badge");
         b.textContent = { exacte: "Ta date", proche: "Date proche", "même mois": "Même mois" }[l.match] ?? "Date à vérifier";
         b.dataset.m = l.match;
@@ -437,7 +479,9 @@
     const ouikSrc = cons.find((c) => c.name.startsWith("Ouik"));
     if (ouikSrc && ouikSrc.status !== "ok") toast("Les prix Ouik n'ont pas répondu cette fois : le classement est incomplet. Relance la recherche dans un instant.");
 
-    $("hero").scrollIntoView({ behavior: "smooth", block: "start" });
+    // on ne fait défiler qu'au premier affichage (pas quand les groupes Ouik arrivent)
+    if (ouik.pending) $("hero").scrollIntoView({ behavior: "smooth", block: "start" });
+    return best;
   }
 
   // ---------- ajout manuel d'un lien ----------
