@@ -229,6 +229,7 @@
         // un groupe Ouik compte 8 places ; tu paies le prix final du groupe
         o.members = Math.max(0, 8 - o.places);
         o.fits = o.places >= skiers;
+        o.under4 = o.members + skiers < 4; // Ouik demande au moins 4 personnes
         const now = size(Math.min(8, Math.max(4, o.members + skiers)));
         if (now != null) { o.total = now; o.perDay = +(now / days).toFixed(2); }
         o.full = size(8);
@@ -236,14 +237,15 @@
     }
     const pub = opts.find((o) => o.kind === "public");
     // disponible tout de suite = ce qu'on peut acheter sans chercher d'autres skieurs
-    const isReady = (o) => o.kind === "public" || o.kind === "holiski" || (o.kind === "join" && o.fits !== false) || (o.kind === "ouik" && skiers >= 4);
+    const isReady = (o) => o.kind === "public" || o.kind === "holiski" || (o.kind === "join" && o.fits !== false && !o.under4) || (o.kind === "ouik" && skiers >= 4);
     const ready = opts.filter(isReady).sort((a, b) => a.total - b.total);
     const best = ready[0];
     const actions = opts.filter((o) => !isReady(o) && best && o.total < best.total).sort((a, b) => a.total - b.total);
     // groupes existants qui peuvent passer devant s'ils grossissent
-    const grow = ready.filter((o) => o.kind === "join" && o !== best && o.full != null && best && o.full < best.total);
+    const grow = opts.filter((o) => o.kind === "join" && o.fits !== false && o !== best && o.full != null && best && o.full < best.total);
     for (const o of grow) {
       for (let n = 4; n <= 8; n++) { const v = size(n); if (v != null && v < best.total) { o.need = n; break; } }
+      if (o.under4) o.total = size(4);
     }
     $("results").hidden = false;
 
@@ -283,7 +285,7 @@
       li.append(el("span", "opt-label", `Rejoins ${who} (${o.members} inscrit${o.members > 1 ? "s" : ""}) et attends qu'il grossisse`));
       const side = el("div", "opt-side");
       side.append(el("span", "opt-price good", `→ ${euro(o.full)}`));
-      side.append(el("span", "opt-delta", `aujourd'hui ${euro(o.total)}`));
+      side.append(el("span", "opt-delta", o.under4 ? `à 4 : ${euro(o.total)}` : `aujourd'hui ${euro(o.total)}`));
       const btns = el("div", "opt-btns");
       const ou = safeUrl(o.url);
       if (ou) { const a = el("a", "opt-go", "Rejoindre"); a.href = ou; a.target = "_blank"; a.rel = "noopener"; btns.append(a); }
@@ -293,7 +295,8 @@
       li.append(el("span", "opt-note",
         `Passe sous ${best.label.toLowerCase().startsWith("holiski") ? "Holiski" : best.label} (${euro(best.total)}) dès ${o.need} personnes` +
         (missing ? ` : il manque ${missing} skieur${missing > 1 ? "s" : ""} en plus de toi.` : ".") +
-        ` ${euro(o.full)} s'il est complet à 8. Tu paies le prix final : rejoindre tôt ne coûte rien de plus si le groupe grossit, mais s'il n'atteint pas ${o.need} tu paieras ${euro(o.total)}.`));
+        ` ${euro(o.full)} s'il est complet à 8. Tu paies le prix final : rejoindre tôt ne coûte rien de plus si le groupe grossit` +
+        (o.under4 ? `, mais Ouik demande au moins 4 personnes pour que le groupe se fasse.` : `, mais s'il n'atteint pas ${o.need} tu paieras ${euro(o.total)}.`)));
       const m = el("div", "meter");
       for (let i = 1; i <= 8; i++) {
         const c = el("i", i <= o.members ? "in" : i <= o.members + skiers ? "you" : "");

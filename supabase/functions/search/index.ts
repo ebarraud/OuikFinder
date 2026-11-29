@@ -489,11 +489,12 @@ async function watchReport(date: string, items: any[]) {
         if (!st.full) msgs.push([`${Who} est presque complet`, `Il ne reste que ${places} place(s), il en faut ${w.skiers}.`]);
         st.full = true;
       } else if (members != null) {
+        const formed = members + w.skiers >= 4; // Ouik demande au moins 4 personnes
         const now = size(Math.min(8, Math.max(4, members + w.skiers)));
-        if (now != null && now < ref.total && !st.cheaper) {
+        if (formed && now != null && now < ref.total && !st.cheaper) {
           msgs.push([`${Who} passe sous ${ref.label} !`, `${members} inscrit(s) : ${eur(now)} par personne au lieu de ${eur(ref.total)}. Rejoins-le avant la veille 22h59.`]);
           st.cheaper = true;
-        } else if (st.members != null && members > st.members && now != null && now >= ref.total) {
+        } else if (st.members != null && members > st.members && now != null && !(formed && now < ref.total)) {
           let need = null;
           for (let n = 4; n <= 8; n++) { const v = size(n); if (v != null && v < ref.total) { need = n; break; } }
           msgs.push([`${Who} grossit : ${members} inscrit(s)`, `${eur(now)} pour toi s'il en reste là (${ref.label} : ${eur(ref.total)}).` + (need ? ` Il passe devant à ${need} personnes.` : "")]);
