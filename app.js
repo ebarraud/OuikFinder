@@ -101,17 +101,6 @@
     $("loading").hidden = true;
   }
 
-  function mergeLinks(ouikalendar, other) {
-    const links = new Map();
-    for (const link of [...ouikalendar, ...other]) {
-      const id = link.ouikLink?.match(/^https?:\/\/(?:www\.)?ouik-serrechevalier\.ski\/+group\/(ord_[a-z0-9-]+)\/?(?:[?#].*)?$/i)?.[1].toLowerCase();
-      const key = id || ((link.ouikLink || link.page) + "|" + link.snippet.slice(0, 60));
-      const first = links.get(key);
-      links.set(key, first ? { ...first, facebookPage: first.facebookPage || link.facebookPage } : link);
-    }
-    return [...links.values()];
-  }
-
   // ---------- recherche ----------
   let searchId = 0;
   async function search() {
@@ -136,7 +125,7 @@
       const v = await vm;
       if (id !== searchId) return;
       const n = (v.links || []).length;
-      j.links = mergeLinks(v.links || [], j.links || []);
+      j.links = [...(v.links || []), ...(j.links || [])];
       j.options = [...(j.options || []), ...(v.options || [])].sort((a, b) => a.total - b.total);
       const c = (j.consulted || []).find((x) => /Ouikalendar/.test(x.name));
       if (c) { c.status = v.status || "erreur"; c.found = n; }
@@ -368,7 +357,7 @@
         const b = n.querySelector(".badge");
         b.textContent = { exacte: "Ta date", proche: "Date proche", "même mois": "Même mois" }[l.match] ?? "Date à vérifier";
         b.dataset.m = l.match;
-        n.querySelector(".from").textContent = l.facebookPage && l.source !== "Facebook" ? `${l.source} · Facebook` : l.source;
+        n.querySelector(".from").textContent = l.source;
         n.querySelector(".when").textContent = (l.dates || []).slice(0, 3).map((d) => fr(d)).join(", ");
         // fiche Ouikalendar : « Capitaine X · N places libres · prix » au lieu du texte brut
         const cap = l.snippet.match(/Capitaine\s+(.+?)\s+Places/i)?.[1];
@@ -380,22 +369,7 @@
         const jl = safeUrl(l.ouikLink), pl = safeUrl(l.page);
         const join = n.querySelector(".join"), open = n.querySelector(".open");
         if (jl) join.href = jl; else join.remove();
-        const facebook = safeUrl(l.facebookPage);
-        if (facebook && l.source === "Facebook") {
-          open.href = facebook;
-          open.textContent = "Voir le post Facebook";
-        } else if (pl && pl !== jl) {
-          open.href = pl;
-          if (facebook) {
-            const post = open.cloneNode(true);
-            post.href = facebook;
-            post.textContent = "Voir le post Facebook";
-            open.after(post);
-          }
-        } else if (facebook) {
-          open.href = facebook;
-          open.textContent = "Voir le post Facebook";
-        } else open.remove();
+        if (pl && pl !== jl) open.href = pl; else open.remove();
         return n;
       }));
     }
