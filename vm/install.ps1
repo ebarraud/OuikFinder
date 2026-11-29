@@ -2,6 +2,22 @@
 # Lance-le via install.bat (droits administrateur). Place config.env dans le meme dossier.
 
 $ErrorActionPreference = "Stop"
+# toute erreur inattendue s'affiche et attend Entree au lieu de fermer la fenetre
+trap {
+  Write-Host ""
+  Write-Host "ERREUR inattendue : $_" -ForegroundColor Red
+  Write-Host "Envoie ce message a Claude."
+  Read-Host "Appuie sur Entree pour fermer"
+  exit 1
+}
+# lance une commande externe sans que ses messages d'avancement soient pris pour des erreurs
+function Run-Native([scriptblock]$cmd) {
+  $prev = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+  & $cmd 2>&1 | ForEach-Object { "$_" } | Write-Host
+  $code = $LASTEXITCODE
+  $ErrorActionPreference = $prev
+  return $code
+}
 $ProgressPreference = "SilentlyContinue"
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
@@ -64,15 +80,15 @@ Ok "copies dans $Dest"
 
 # --- 3. dependances Python ---
 Step 3 "Dependances Python"
-& $PythonExe -m pip install --upgrade pip --quiet
-& $PythonExe -m pip install -r (Join-Path $Dest "requirements.txt") --quiet
-if ($LASTEXITCODE -ne 0) { Fail "pip install a echoue." }
+$null = Run-Native { & $PythonExe -m pip install --upgrade pip --quiet --disable-pip-version-check }
+$code = Run-Native { & $PythonExe -m pip install -r (Join-Path $Dest "requirements.txt") --quiet --disable-pip-version-check }
+if ($code -ne 0) { Fail "pip install a echoue (code $code)." }
 Ok "playwright installe"
 
 # --- 4. navigateur Chromium ---
 Step 4 "Navigateur Chromium (environ 150 Mo)"
-& $PythonExe -m playwright install chromium
-if ($LASTEXITCODE -ne 0) { Fail "installation de Chromium echouee." }
+$code = Run-Native { & $PythonExe -m playwright install chromium }
+if ($code -ne 0) { Fail "installation de Chromium echouee (code $code)." }
 Ok "Chromium pret"
 
 # --- 5. tunnel cloudflared ---
