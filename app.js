@@ -240,7 +240,8 @@
     const isReady = (o) => o.kind === "public" || o.kind === "holiski" || (o.kind === "join" && o.fits !== false && !o.under4) || (o.kind === "ouik" && skiers >= 4);
     const ready = opts.filter(isReady).sort((a, b) => a.total - b.total);
     const best = ready[0];
-    const actions = opts.filter((o) => !isReady(o) && best && o.total < best.total).sort((a, b) => a.total - b.total);
+    const actions = opts.filter((o) => !isReady(o) && o.kind !== "join" && best && o.total < best.total).sort((a, b) => a.total - b.total);
+    const refName = !best ? "" : best.kind === "holiski" ? "Holiski" : best.kind === "public" ? "le prix public" : best.label;
     // groupes existants qui peuvent passer devant s'ils grossissent
     const grow = opts.filter((o) => o.kind === "join" && o.fits !== false && o !== best && o.full != null && best && o.full < best.total);
     for (const o of grow) {
@@ -293,7 +294,7 @@
       side.append(btns);
       li.append(side);
       li.append(el("span", "opt-note",
-        `Passe sous ${best.label.toLowerCase().startsWith("holiski") ? "Holiski" : best.label} (${euro(best.total)}) dès ${o.need} personnes` +
+        `Passe sous ${refName} (${euro(best.total)}) dès ${o.need} personnes` +
         (missing ? ` : il manque ${missing} skieur${missing > 1 ? "s" : ""} en plus de toi.` : ".") +
         ` ${euro(o.full)} s'il est complet à 8. Tu paies le prix final : rejoindre tôt ne coûte rien de plus si le groupe grossit` +
         (o.under4 ? `, mais Ouik demande au moins 4 personnes pour que le groupe se fasse.` : `, mais s'il n'atteint pas ${o.need} tu paieras ${euro(o.total)}.`)));
