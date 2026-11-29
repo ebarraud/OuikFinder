@@ -171,3 +171,8 @@ button.opt-go.on { background: var(--good-bg); color: var(--good); border-color:
 .meter i.in { background: var(--accent); }
 .meter i.you { background: var(--good); }
 .meter i.goal { outline: 2px solid var(--good); outline-offset: 1px; }
+
+.link .meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.link .from { font-weight: 600; color: var(--ink); }
+.link .when { color: var(--muted); }
+.link .snippet { margin-top: 6px; }
