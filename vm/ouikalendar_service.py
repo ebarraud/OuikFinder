@@ -239,8 +239,13 @@ def send_report(route: str, payload: dict):
         return json.loads(r.read().decode("utf-8") or "{}")
 
 
+def mark_progress():
+    (HERE / "service.heartbeat").touch()
+
+
 def watch_tick():
     for w in rpc("vm_watch_dates", {}) or []:
+        mark_progress()
         try:
             items, status = search(date.fromisoformat(w["ski_date"]), max(1, min(6, int(w["days"]))))
             res = send_report("watch-report", {"date": w["ski_date"], "items": items})
@@ -263,6 +268,7 @@ def facebook_worker():
     while True:
         if FB_STOP_FILE.exists():
             return
+        (HERE / "facebook.heartbeat").touch()
         status, items = "erreur", []
         try:
             if not FB_PROFILE.is_dir():
@@ -281,16 +287,20 @@ def facebook_worker():
             log("Rapport Facebook :", type(e).__name__)
         if status == "arrêté":
             return
+        (HERE / "facebook.heartbeat").touch()
         time.sleep(2 * 3600)
 
 
 def main():
-    if os.environ.get("FACEBOOK_ENABLED") == "1":
+    mark_progress()
+    if os.environ.get("FACEBOOK_ENABLED") == "1" and not FB_STOP_FILE.exists():
+        (HERE / "facebook.heartbeat").touch()
         threading.Thread(target=facebook_worker, name="facebook", daemon=True).start()
-    log("lecteur Ouikalendar v11 démarré, vérification des demandes toutes les", POLL_SECONDS, "s")
+    log("lecteur Ouikalendar v12 démarré, vérification des demandes toutes les", POLL_SECONDS, "s")
     connected = False
     last_watch = 0.0
     while True:
+        mark_progress()
         try:
             hour = time.localtime().tm_hour
             if 7 <= hour < 22 and time.time() - last_watch > WATCH_EVERY:

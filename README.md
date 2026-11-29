@@ -85,16 +85,16 @@ Le relais ne tourne que pendant une requête. La seule tâche périodique est ce
 | `web/` | La PWA : `index.html`, `app.js`, `style.css`, `config.js` (URL du relais, clé anon, clé publique VAPID), `sw.js` (cache + notifications), `share.html` (réception des partages), `manifest.webmanifest`, `icons/`. Publiée telle quelle sur la branche `gh-pages`. |
 | `supabase/functions/search/index.ts` | Le relais (tout le code serveur). |
 | `supabase/schema.sql` | Tables, fonctions et règles de sécurité de la base. |
-| `vm/` | Lecteurs Ouikalendar et Facebook pour Windows et leur installeur (`install.bat`, `install.ps1`, `ouikalendar_service.py`, `start.bat`, `requirements.txt`, `config.env.example`). |
+| `vm/` | Lecteurs Ouikalendar et Facebook pour Windows et leur installeur (`install.bat`, `install.ps1`, `ouikalendar_service.py`, `supervise.py`, `start.bat`, `requirements.txt`, `config.env.example`). |
 | `docs/technique.md` | Fonctionnement détaillé, routes, formats, déploiement, dépannage, historique. |
 
 ## Installer / mettre à jour le lecteur sur la VM
 
 1. Mets `install.bat` et ton `config.env` (modèle : `vm/config.env.example`) dans un même dossier sur la VM.
-2. Double-clic sur `install.bat`, accepte la demande d'administrateur. Il télécharge toujours la dernière version de l'installeur depuis GitHub et affiche sa version (actuelle : **v11**).
+2. Double-clic sur `install.bat`, accepte la demande d'administrateur. Il télécharge toujours la dernière version de l'installeur depuis GitHub et affiche sa version (actuelle : **v12**).
 3. Il installe Python 3.12, Playwright et Chromium, copie le module dans `C:\OuikFinder\vm`, crée la tâche planifiée « OuikFinder » au démarrage (demande ton mot de passe Windows), lance le service et attend « relais OK ».
 
-Journal : `C:\OuikFinder\vm\service.log`. Détails et dépannage : [docs/technique.md](docs/technique.md#4-lecteur-ouikalendar-vm-windows).
+Le superviseur Windows relance le lecteur en cas d’arrêt ou de blocage. Le journal `C:\OuikFinder\vm\service.log` indique la cause et la relance. Une pause de sécurité Facebook reste en place jusqu’à la vérification manuelle. Détails et dépannage : [docs/technique.md](docs/technique.md#4-lecteur-ouikalendar-vm-windows).
 
 ### Invitations Facebook
 

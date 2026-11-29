@@ -108,11 +108,12 @@ Fichiers dans `vm/`.
 | Fichier | Rôle |
 |---|---|
 | `install.bat` | Demande les droits administrateur, télécharge la **dernière** version de `install.ps1` via l'API GitHub (pas de cache), la lance. |
-| `install.ps1` | Installeur en 8 étapes, affiche sa version (`$Version`, actuelle : **v11**). |
+| `install.ps1` | Installeur en 8 étapes, affiche sa version (`$Version`, actuelle : **v12**). |
 | `ouikalendar_service.py` | Le lecteur (boucle infinie). |
 | `facebook_collector.py` | Lecture optionnelle de Facebook et vérification des invitations sur Ouik. |
 | `facebook-login.bat` | Ouverture manuelle du profil dédié à Facebook. |
-| `start.bat` | Lancé par la tâche planifiée : relance le lecteur 30 s après un arrêt, sortie dans `service.log`. |
+| `start.bat` | Lance le superviseur avec sortie dans `service.log`. |
+| `supervise.py` | Surveille et relance son propre processus de lecture. |
 | `config.env.example` | Modèle de `config.env` (`OUIKFINDER_KEY`, `OUIKFINDER_ANON_KEY`). `config.env` n'est jamais dans le dépôt. |
 
 ### Étapes de `install.ps1`
@@ -130,6 +131,14 @@ L'installeur arrête d'abord l'ancienne version du lecteur OuikFinder. En cas d'
   6. Si des fiches n'ont pas pu être lues : **seconde tentative**. Une lecture complète est gardée en mémoire 3 min par jour ; une lecture incomplète ne l'est jamais.
 - **Statut renvoyé** (visible dans « Sites consultés ») : `ok v10 : N groupe(s) dans le mois, J sur tes jours, L fiche(s) lue(s), K lien(s)` + éventuellement `– problèmes : …` ; ou `ok (cache)`.
 - **Surveillance** : entre 7h et 22h (heure de la VM), toutes les 2 h (et au démarrage), `vm_watch_dates` → pour chaque date surveillée, lecture puis `POST /search/watch-report`.
+
+### Supervision du lecteur Windows
+
+La tâche planifiée « OuikFinder » lance `start.bat` au démarrage. Le superviseur contrôle son processus toutes les 15 secondes. Un arrêt du lecteur déclenche une relance après 30 secondes. En cas d’arrêts répétés, le délai double jusqu’à cinq minutes. Windows peut relancer le superviseur lui-même trois fois, avec cinq minutes d’intervalle.
+
+Le lecteur horodate `service.heartbeat` à chaque passage dans la boucle et entre les dates surveillées. Au bout de 20 minutes sans progression, le superviseur arrête l’arbre de processus de son lecteur et le relance. Si Facebook est activé, `facebook.heartbeat` est mis à jour avant et après chaque collecte. Trois heures sans progression déclenchent une relance, sauf si `facebook.pause` existe. Un refus d’accès Facebook reste donc en pause jusqu’à intervention manuelle. Une indisponibilité du relais est gérée par la boucle du lecteur.
+
+Les relances figurent dans `service.log`. Pour une maintenance volontaire, arrêter la tâche « OuikFinder » dans le Planificateur de tâches.
 
 ### Collecte Facebook optionnelle
 
@@ -274,3 +283,4 @@ Journaux : `C:\OuikFinder\vm\service.log` (VM) ; Supabase → Edge Functions →
 | 29/11/2026 | appli | Ouikalendar chargé à part (résultats en 3-5 s). |
 | 29/11/2026 | lecteur v10 | Prix d'un groupe selon son remplissage, seuil face à Holiski / prix public, abonnement Holiski, groupes de moins de 4 traités à part, surveillance avec notifications (relecture toutes les 2 h, rappel la veille). |
 | 29/11/2026 | lecteur v11 | Index Facebook optionnel sur dix jours, validation sur Ouik et fusion avec Ouikalendar. |
+| 29/11/2026 | lecteur v12 | Supervision du processus et relance en cas de blocage, respect de la pause Facebook. |

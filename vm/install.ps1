@@ -26,7 +26,7 @@ $RepoZip  = "https://github.com/ebarraud/OuikFinder/archive/refs/heads/main.zip"
 $PyUrl    = "https://www.python.org/ftp/python/3.12.8/python-3.12.8-amd64.exe"
 $Here     = Split-Path -Parent $MyInvocation.MyCommand.Path
 $TaskName = "OuikFinder"
-$Version  = "v11 - index des invitations Facebook (optionnel)"
+$Version  = "v12 - supervision du lecteur et index Facebook optionnel"
 
 function Step($n, $msg) { Write-Host ""; Write-Host "[$n/8] $msg" -ForegroundColor Cyan }
 function Ok($msg)       { Write-Host "  OK  $msg" -ForegroundColor Green }
@@ -49,7 +49,7 @@ Write-Host "Installation d'OuikFinder (lecteur Ouikalendar et Facebook optionnel
 # --- 0 bis. arret de l'ancienne version (sinon ses fichiers sont verrouilles) ---
 Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
 Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
-  Where-Object { $_.CommandLine -match 'ouikalendar_service\.py|OuikFinder\\vm\\start\.bat' } |
+  Where-Object { $_.CommandLine -match 'ouikalendar_service\.py|supervise\.py|OuikFinder\\vm\\start\.bat' } |
   ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 Start-Sleep 2
 
@@ -118,7 +118,7 @@ Write-Host "  Windows a besoin du mot de passe de $user pour lancer le service a
 $cred = Get-Credential -UserName $user -Message "Mot de passe Windows de $user (pour la tache OuikFinder)"
 $action   = New-ScheduledTaskAction -Execute "cmd.exe" -Argument "/c `"$Dest\start.bat`"" -WorkingDirectory $Dest
 $trigger  = New-ScheduledTaskTrigger -AtStartup
-$settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 5) -StartWhenAvailable
+$settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 5) -StartWhenAvailable -MultipleInstances IgnoreNew
 Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
 Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Settings $settings `
   -User $cred.UserName -Password $cred.GetNetworkCredential().Password -RunLevel Limited | Out-Null
@@ -129,7 +129,7 @@ Step 8 "Lancement et test"
 # arrete l'ancienne version si elle tourne encore (tache et processus OuikFinder)
 Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
 Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
-  Where-Object { $_.CommandLine -match 'ouikalendar_service\.py|OuikFinder\\vm\\start\.bat' } |
+  Where-Object { $_.CommandLine -match 'ouikalendar_service\.py|supervise\.py|OuikFinder\\vm\\start\.bat' } |
   ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 Start-Sleep 3
 $log = Join-Path $Dest "service.log"
