@@ -26,6 +26,7 @@ $RepoZip  = "https://github.com/ebarraud/OuikFinder/archive/refs/heads/main.zip"
 $PyUrl    = "https://www.python.org/ftp/python/3.12.8/python-3.12.8-amd64.exe"
 $Here     = Split-Path -Parent $MyInvocation.MyCommand.Path
 $TaskName = "OuikFinder"
+$Version  = "v6 - 29/11/2026 14h20 - sans tunnel"
 
 function Step($n, $msg) { Write-Host ""; Write-Host "[$n/8] $msg" -ForegroundColor Cyan }
 function Ok($msg)       { Write-Host "  OK  $msg" -ForegroundColor Green }
@@ -42,6 +43,7 @@ if (-not (Test-Path $cfg)) {
   $alt = Join-Path $Here "config.env.txt"
   if (Test-Path $alt) { Rename-Item $alt "config.env"; } else { Fail "config.env introuvable a cote de install.bat." }
 }
+Write-Host "OuikFinder - installeur $Version" -ForegroundColor Magenta
 Write-Host "Installation d'OuikFinder (lecteur Ouikalendar) dans $Dest" -ForegroundColor Yellow
 
 # --- 0 bis. arret de l'ancienne version (sinon ses fichiers sont verrouilles) ---

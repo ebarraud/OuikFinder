@@ -172,7 +172,7 @@ def rpc(name: str, payload: dict):
 
 
 def main():
-    log("lecteur Ouikalendar démarré, vérification des demandes toutes les", POLL_SECONDS, "s")
+    log("lecteur Ouikalendar v6 (sans tunnel) démarré, vérification des demandes toutes les", POLL_SECONDS, "s")
     connected = False
     while True:
         try:
