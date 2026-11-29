@@ -234,8 +234,13 @@
         if (su) { const a = el("a", "", c.name); a.href = su; a.target = "_blank"; a.rel = "noopener"; row.append(a); } else row.append(el("span", "", c.name));
         const bits = [];
         if (!ok) bits.push(c.status);
-        if (c.found != null) bits.push(c.found === 0 ? "rien trouvé" : `${c.found} résultat${c.found > 1 ? "s" : ""}`);
-        if (c.detail) bits.push(c.detail);
+        if (c.found != null) {
+          const unit = c.group === "Recherche web" ? ["résultat web", "résultats web"]
+            : c.group === "Groupes à rejoindre" ? ["groupe pour ta date", "groupes pour ta date"]
+            : ["mention de Ouik", "mentions de Ouik"];
+          bits.push(c.found === 0 ? (c.group === "Groupes à rejoindre" ? "aucun groupe pour ta date" : `aucun${c.group === "Recherche web" ? " résultat" : "e mention de Ouik"}`) : `${c.found} ${unit[c.found > 1 ? 1 : 0]}`);
+        }
+        if (c.detail && c.detail !== "résultats web") bits.push(c.detail);
         row.append(el("span", "d", bits.join(" · ")));
         sec.append(row);
       });
