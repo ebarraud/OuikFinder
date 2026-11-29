@@ -71,7 +71,7 @@
   }
 
   // ---------- chargement ----------
-  const STEPS = ["Prix Ouik en direct", "Grille Holiski", "Prix public", "Ouikalendar (ta VM)", "Forum Skipass", "Recherche web (Brave)"];
+  const STEPS = ["Prix Ouik en direct", "Grille Holiski", "Prix public", "Forum Skipass", "Recherche web (Brave)"];
   let stepTimer = null;
   function startLoading() {
     $("results").hidden = true;
@@ -91,18 +91,38 @@
   }
 
   // ---------- recherche ----------
+  let searchId = 0;
   async function search() {
     if (!state.date) return;
     try { localStorage.setItem("serrecheap", JSON.stringify({ date: state.date })); } catch {}
     toast("");
     $("go").disabled = true;
     startLoading();
+    const q = `date=${state.date}&days=${state.days}&skiers=${state.skiers}`;
+    const id = ++searchId;
+    // Ouikalendar (lu par la VM) est lent : on le lance à part et on l'ajoute dès qu'il arrive
+    const vm = fetch(`${api}/vm?${q}`, { headers }).then((r) => r.json()).catch((e) => ({ status: `erreur : ${e.message}`, links: [], options: [] }));
     try {
-      const r = await fetch(`${api}?date=${state.date}&days=${state.days}&skiers=${state.skiers}`, { headers });
+      const r = await fetch(`${api}?${q}&vm=0`, { headers });
       const j = await r.json();
       if (!r.ok) throw new Error(j.error || `erreur ${r.status}`);
       stopLoading();
       render(j);
+      const vs = $("vmStatus");
+      vs.hidden = false; vs.classList.remove("done");
+      $("vmText").textContent = "Lecture de Ouikalendar en cours (jusqu'à 1 min)… les groupes s'ajouteront ici.";
+      const v = await vm;
+      if (id !== searchId) return;
+      const n = (v.links || []).length;
+      j.links = [...(v.links || []), ...(j.links || [])];
+      j.options = [...(j.options || []), ...(v.options || [])].sort((a, b) => a.total - b.total);
+      const c = (j.consulted || []).find((x) => /Ouikalendar/.test(x.name));
+      if (c) { c.status = v.status || "erreur"; c.found = n; }
+      render(j);
+      vs.classList.add("done");
+      $("vmText").textContent = /^ok/.test(v.status || "")
+        ? (n ? `Ouikalendar : ${n} groupe${n > 1 ? "s" : ""} trouvé${n > 1 ? "s" : ""} pour ta date, ajouté${n > 1 ? "s" : ""} ci-dessous.` : "Ouikalendar : aucun groupe pour ta date.")
+        : `Ouikalendar n'a pas répondu (${v.status || "erreur"}).`;
     } catch (err) {
       stopLoading();
       toast(`La recherche n'a pas abouti (${err.message}). Vérifie ta connexion et réessaie.`);

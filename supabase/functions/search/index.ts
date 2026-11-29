@@ -348,10 +348,10 @@ async function ouikalendar(date: string, days: number): Promise<{ status: string
   // la VM du bureau vient chercher les demandes elle-même (pas de tunnel) : on dépose une demande et on attend
   const seen = await config("vm_seen");
   if (!seen) return { status: "non configuré", items: [] };
-  if (Date.now() - Date.parse(seen.updated_at) > 60_000) return { status: "VM éteinte ou déconnectée", items: [] };
+  if (Date.now() - Date.parse(seen.updated_at) > 120_000) return { status: "VM éteinte ou déconnectée", items: [] };
   const { data: job, error } = await db.from("vm_jobs").insert({ ski_date: date, days }).select("id").single();
   if (error || !job) return { status: "erreur base", items: [] };
-  const deadline = Date.now() + 95_000;
+  const deadline = Date.now() + 120_000;
   while (Date.now() < deadline) {
     await new Promise((r) => setTimeout(r, 1500));
     const { data } = await db.from("vm_jobs").select("status, result").eq("id", job.id).single();
@@ -373,7 +373,7 @@ async function ouikalendar(date: string, days: number): Promise<{ status: string
     }
   }
   await db.from("vm_jobs").delete().eq("id", job.id);
-  return { status: "VM trop lente (pas de réponse en 95 s)", items: [] };
+  return { status: "VM trop lente (pas de réponse en 2 min)", items: [] };
 }
 
 // ---------- 4. Liens partagés depuis le téléphone ----------
@@ -404,6 +404,25 @@ function isGroupOffer(it: Item) {
   return /grou?pe?|tribu|ouik/i.test(it.snippet) && OFFER_RE.test(it.snippet);
 }
 
+// ---------- groupes Ouik à rejoindre → options d'achat ----------
+function joinOptions(items: Item[], days: number) {
+  const out: { kind: string; label: string; total: number; perDay: number; url: string; note?: string }[] = [];
+  for (const l of items) {
+    if (!l.ouikLink || l.match !== "exacte" || /\bcomplet\b/i.test(l.snippet)) continue;
+    const pr = priceIn(l.snippet);
+    if (pr == null) continue;
+    const places = l.snippet.match(/(\d+)\s*places? disponibles?/i)?.[1];
+    const captain = l.snippet.match(/Capitaine\s+(.+?)\s+Places/i)?.[1];
+    out.push({
+      kind: "join",
+      label: `Rejoindre le groupe Ouik${captain ? ` de ${captain}` : ""}${places ? ` (${places} place${+places > 1 ? "s" : ""})` : ""}`,
+      total: +(pr * days).toFixed(2), perDay: pr, url: l.ouikLink,
+      note: `Trouvé sur ${l.source}. Le prix baisse encore si d'autres rejoignent le groupe.`,
+    });
+  }
+  return out;
+}
+
 // ---------- routeur ----------
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
@@ -421,6 +440,16 @@ Deno.serve(async (req) => {
       return json({ ok: true, link, skiDate });
     }
 
+    if (req.method === "GET" && path === "/vm") {
+      // Ouikalendar seul (lent) : l'appli l'affiche dès qu'il arrive, sans bloquer le reste
+      const date = url.searchParams.get("date") ?? "";
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return json({ error: "date attendue au format AAAA-MM-JJ" }, 400);
+      const days = Math.min(6, Math.max(1, +(url.searchParams.get("days") ?? 1)));
+      const ok = await ouikalendar(date, days);
+      const links = ok.items.filter((it) => it.match !== "autre");
+      return json({ status: ok.status, links, options: joinOptions(links, days) });
+    }
+
     if (req.method === "GET" && (path === "/" || path === "")) {
       const date = url.searchParams.get("date") ?? "";
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return json({ error: "date attendue au format AAAA-MM-JJ" }, 400);
@@ -431,7 +460,7 @@ Deno.serve(async (req) => {
         ouikPrices(date, Math.min(days, 5), skiers),
         skipassForum(date, days),
         braveSearch(date, days),
-        ouikalendar(date, days),
+        url.searchParams.get("vm") === "0" ? Promise.resolve({ status: "en cours (résultat séparé)", items: [] as Item[] }) : ouikalendar(date, days),
         shared(date, days),
       ]);
       const val = <T>(p: PromiseSettledResult<T>, d: T) => (p.status === "fulfilled" ? p.value : d);
@@ -471,15 +500,7 @@ Deno.serve(async (req) => {
         add("holiski", "Holiski (ski à la carte)", hol.reduce((s, x) => s + x!, 0), "https://www.holiskiserrechevalier.com/",
           "Prix adulte 18-64 ans, plus l'abonnement Holiski de la saison : 29 € (23 € avec un parrain).");
       }
-      for (const l of dedup) {
-        if (!l.ouikLink || l.match !== "exacte" || /\bcomplet\b/i.test(l.snippet)) continue;
-        const pr = priceIn(l.snippet);
-        if (pr == null) continue;
-        const places = l.snippet.match(/(\d+)\s*places? disponibles?/i)?.[1];
-        const captain = l.snippet.match(/Capitaine\s+(.+?)\s+Places/i)?.[1];
-        add("join", `Rejoindre le groupe Ouik${captain ? ` de ${captain}` : ""}${places ? ` (${places} place${+places > 1 ? "s" : ""})` : ""}`, pr * days, l.ouikLink,
-          `Trouvé sur ${l.source}. Le prix baisse encore si d'autres rejoignent le groupe.`);
-      }
+      options.push(...joinOptions(dedup, days));
       options.sort((a, b) => a.total - b.total);
 
       // ----- tout ce qui a été consulté pour cette recherche -----

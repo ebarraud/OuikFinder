@@ -70,17 +70,18 @@ def parse_fr_dates(text: str) -> list:
     return out
 
 
-def read_month(year: int, month: int) -> list:
-    """Ouvre Ouikalendar au mois voulu et lit la fiche de chaque groupe affiché."""
+def read_month(year: int, month: int, wanted: set, stats: dict) -> list:
+    """Ouvre Ouikalendar au mois voulu et lit la fiche des groupes des jours voulus."""
     target = f"{MOIS[month - 1]} {year}"
     groups = []
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
         page = browser.new_page(locale="fr-FR", viewport={"width": 1400, "height": 1000})
         # on note les liens que la page voudrait ouvrir, sans ouvrir de nouvel onglet
+        page.route(re.compile(r"\.(png|jpe?g|gif|webp|svg|woff2?|ttf|ico)(\?|$)", re.I), lambda r: r.abort())
         page.add_init_script("window.__opened = []; window.open = function (u) { window.__opened.push(String(u)); return null; };")
         try:
-            page.goto(SITE, wait_until="networkidle", timeout=45000)
+            page.goto(SITE, wait_until="domcontentloaded", timeout=45000)
             page.locator("h1, h2, h3").filter(has_text=re.compile(r"\b20\d\d\b")).first.wait_for(timeout=15000)
 
             # navigation jusqu'au bon mois
@@ -92,43 +93,69 @@ def read_month(year: int, month: int) -> list:
                 cur_y = int(re.search(r"20\d\d", heading).group(0))
                 forward = (cur_y, (cur or 0) + 1) < (year, month)
                 page.get_by_role("button", name="Suivant" if forward else "Précédent").click()
-                page.wait_for_timeout(700)
+                page.wait_for_timeout(400)
             else:
                 raise RuntimeError(f"mois {target} introuvable sur Ouikalendar")
-            page.wait_for_timeout(1500)
+            page.wait_for_timeout(800)
 
-            # les groupes sont des boutons dans les cases du calendrier (texte : capitaine + places)
-            skip = {"Aujourd'hui", "Précédent", "Suivant", "Disponibles", "Nouveau groupe", "Toggle theme"}
+            # les groupes sont des boutons dans les cases du calendrier (texte : capitaine + places).
+            # On ne garde que ceux des cases de tes jours de ski.
+            skip = ["Aujourd'hui", "Précédent", "Suivant", "Disponibles", "Nouveau groupe", "Toggle theme"]
             buttons = page.locator("button:visible")
-            labels = buttons.evaluate_all("els => els.map(e => (e.innerText || '').trim())")
-            idx = [i for i, t in enumerate(labels) if t and t not in skip and not re.fullmatch(r"\d{1,2}", t)]
-            log(f"{target} : {len(idx)} groupe(s) affiché(s)")
-            for i in idx[:60]:
+            info = buttons.evaluate_all("""(els, skip) => els.map((b, i) => {
+                const label = (b.innerText || '').trim();
+                if (!label || skip.includes(label) || /^\\d{1,2}$/.test(label)) return null;
+                const c = b.closest('div.group');
+                if (!c || !/^\\d{1,2}/.test((c.innerText || '').trim())) return null;
+                return { i, label, day: parseInt(c.innerText.trim(), 10), outside: c.getAttribute('data-outside-cell') === 'true' };
+            }).filter(Boolean)""", skip)
+            todo = []
+            for x in info:
+                y, mo = year, month
+                if x["outside"]:
+                    mo = month - 1 if x["day"] > 15 else month + 1
+                    if mo == 0: y, mo = y - 1, 12
+                    if mo == 13: y, mo = y + 1, 1
+                try:
+                    d = date(y, mo, x["day"])
+                except ValueError:
+                    continue
+                if d in wanted:
+                    todo.append((x["i"], d))
+            stats["vus"] += len(info)
+            log(f"{target} : {len(info)} groupe(s) dans le mois, {len(todo)} sur tes jours")
+            for i, d in todo:
                 try:
                     buttons.nth(i).click(timeout=3000)
                     dialog = page.get_by_role("dialog")
                     dialog.wait_for(timeout=4000)
-                    page.wait_for_timeout(300)
+                    page.wait_for_timeout(250)
                     text = dialog.inner_text()
                     if "Capitaine" not in text:
                         page.keyboard.press("Escape")
-                        page.wait_for_timeout(200)
                         continue
-                    # le lien Ouik n'est pas dans la page : il s'ouvre au clic sur « Rejoindre le groupe sur Ouik »
-                    page.evaluate("window.__opened = []")
-                    link = None
-                    join = dialog.get_by_role("button", name=re.compile(r"Rejoindre", re.I))
-                    if join.count():
-                        join.first.click(timeout=3000)
-                        page.wait_for_timeout(400)
-                        opened = page.evaluate("window.__opened || []")
-                        link = next((u for u in opened if "ouik-serrechevalier.ski" in u), None)
+                    g = {"text": re.sub(r"\s+", " ", text)[:600], "ouikLink": None, "date": d.isoformat()}
+                    groups.append(g)  # gardé même si le lien n'est pas récupéré
+                    stats["lus"] += 1
+                    hrefs = dialog.locator("a[href]").evaluate_all("els => els.map(e => e.href)")
+                    link = next((h for h in hrefs if "ouik-serrechevalier.ski" in h), None)
                     if not link:
-                        hrefs = dialog.locator("a[href]").evaluate_all("els => els.map(e => e.href)")
-                        link = next((h for h in hrefs if "ouik-serrechevalier.ski" in h), None)
-                    groups.append({"text": re.sub(r"\s+", " ", text)[:600], "ouikLink": link.split("?")[0] if link else None})
+                        # le lien s'ouvre au clic sur « Rejoindre le groupe sur Ouik » : on le note sans ouvrir Ouik
+                        page.evaluate("window.__opened = []")
+                        join = dialog.get_by_role("button", name=re.compile(r"Rejoindre", re.I))
+                        if join.count():
+                            join.first.click(timeout=3000)
+                            page.wait_for_timeout(500)
+                            if "ouik-serrechevalier.ski" in page.url:  # la page a navigué au lieu d'ouvrir un onglet
+                                link = page.url
+                                page.go_back(wait_until="networkidle")
+                            else:
+                                link = next((u for u in page.evaluate("window.__opened || []") if "ouik-serrechevalier.ski" in u), None)
+                    g["ouikLink"] = link.split("?")[0] if link else None
+                    if g["ouikLink"]:
+                        stats["liens"] += 1
                     page.keyboard.press("Escape")
-                    page.wait_for_timeout(300)
+                    page.wait_for_timeout(250)
                 except Exception as e:  # noqa: BLE001
                     log("fiche illisible :", e)
                     try:
@@ -148,21 +175,21 @@ def read_month(year: int, month: int) -> list:
 
 
 def search(day: date, days: int) -> tuple:
-    stay = {day + timedelta(d) for d in range(days)}
-    months = sorted({(d.year, d.month) for d in stay})
-    items, status = [], "ok"
+    stay = [day + timedelta(d) for d in range(days)]
+    stats = {"vus": 0, "lus": 0, "liens": 0}
+    items, cached = [], True
     with _lock:
-        for y, m in months:
-            c = _cache.get((y, m))
-            if c and time.time() - c[0] < CACHE_SECONDS:
-                groups, status = c[1], "ok (cache)"
-            else:
-                groups = read_month(y, m)
-                _cache[(y, m)] = (time.time(), groups)
-            for g in groups:
-                dates = parse_fr_dates(g["text"])
-                if not dates or any(d in stay for d in dates):
-                    items.append({**g, "permalink": SITE, "dates": [d.isoformat() for d in dates]})
+        todo = [d for d in stay if not (_cache.get(d) and time.time() - _cache[d][0] < CACHE_SECONDS)]
+        for y, m in sorted({(d.year, d.month) for d in todo}):
+            want = {d for d in todo if (d.year, d.month) == (y, m)}
+            found = read_month(y, m, want, stats)
+            for d in want:
+                _cache[d] = (time.time(), [g for g in found if g["date"] == d.isoformat()])
+            cached = False
+        for d in stay:
+            for g in _cache[d][1]:
+                items.append({**g, "permalink": SITE, "dates": [g["date"]]})
+    status = "ok (cache)" if cached else f"ok v8 : {stats['vus']} groupe(s) dans le mois, {stats['lus']} fiche(s) lue(s), {stats['liens']} lien(s)"
     return items, status
 
 
@@ -180,7 +207,7 @@ def rpc(name: str, payload: dict):
 
 
 def main():
-    log("lecteur Ouikalendar v7 démarré, vérification des demandes toutes les", POLL_SECONDS, "s")
+    log("lecteur Ouikalendar v8 démarré, vérification des demandes toutes les", POLL_SECONDS, "s")
     connected = False
     while True:
         try:
