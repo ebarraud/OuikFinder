@@ -175,6 +175,8 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_GET(self):
+        if self.path == "/health":
+            return self._send(200, {"ok": True})
         if not secrets.compare_digest(self.headers.get("x-token", ""), TOKEN):
             return self._send(401, {"error": "non autorisé"})
         m = re.match(r"^/search\?date=(\d{4}-\d{2}-\d{2})&days=(\d+)", self.path)
@@ -209,6 +211,16 @@ def start_tunnel():
         m = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", line)
         if m:
             url = m.group(0)
+            # attend que l'adresse du tunnel soit vraiment joignable avant de l'annoncer
+            for _ in range(30):
+                try:
+                    with urllib.request.urlopen(url + "/health", timeout=10) as r:
+                        if r.status == 200:
+                            break
+                except Exception:
+                    pass
+                time.sleep(3)
+            log("tunnel joignable :", url)
             for _ in range(10):
                 try:
                     log("tunnel :", url, "-> enregistrement :", register(url))
