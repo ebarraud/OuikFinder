@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OuikFinder – partage</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main><div class="card"><p id="msg">Enregistrement du lien…</p></div></main>
+  <script src="config.js"></script>
+  <script>
+    (async () => {
+      const { api, anonKey } = window.OUIKFINDER;
+      const q = new URLSearchParams(location.search);
+      const text = [q.get("title"), q.get("text"), q.get("url")].filter(Boolean).join(" ");
+      try {
+        const r = await fetch(`${api}/share`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${anonKey}`, apikey: anonKey, "Content-Type": "application/json" },
+          body: JSON.stringify({ text, url: q.get("url") || undefined }),
+        });
+        const j = await r.json();
+        if (!r.ok) throw new Error(j.error || r.status);
+        location.replace("./?partage=ok");
+      } catch (e) {
+        location.replace("./?partage=erreur&msg=" + encodeURIComponent(String(e.message || e)));
+      }
+    })();
+  </script>
+</body>
+</html>

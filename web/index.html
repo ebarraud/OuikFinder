@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>OuikFinder – forfaits Serre Che moins chers</title>
+  <meta name="description" content="Trouve le forfait Ouik le moins cher pour ta sortie à Serre Chevalier.">
+  <meta name="theme-color" content="#0b3a5b">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="OuikFinder">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <img src="icons/icon-192.png" alt="" width="36" height="36">
+      <div>
+        <h1>OuikFinder</h1>
+        <p>Forfaits Serre Chevalier au meilleur prix</p>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <form id="search" class="card form" autocomplete="off">
+      <label>
+        <span>Date de la sortie</span>
+        <input type="date" id="date" required min="2026-12-05" max="2027-04-18">
+      </label>
+      <div class="row">
+        <label>
+          <span>Jours</span>
+          <select id="days">
+            <option>1</option><option selected>2</option><option>3</option>
+            <option>4</option><option>5</option><option>6</option>
+          </select>
+        </label>
+        <label>
+          <span>Skieurs</span>
+          <div class="stepper">
+            <button type="button" data-step="-1" aria-label="Un skieur de moins">−</button>
+            <input type="number" id="skiers" min="1" max="20" value="4" inputmode="numeric">
+            <button type="button" data-step="1" aria-label="Un skieur de plus">+</button>
+          </div>
+        </label>
+      </div>
+      <button type="submit" class="primary" id="go">Chercher</button>
+      <p class="hint" id="deadline"></p>
+    </form>
+
+    <div id="notice" class="notice" hidden></div>
+
+    <section id="results" hidden>
+      <article class="card" id="priceCard">
+        <h2>Prix Ouik pour ta sortie</h2>
+        <div class="big">
+          <div>
+            <div class="amount" id="perDay">–</div>
+            <div class="sub" id="perDayLabel">par personne et par jour</div>
+          </div>
+          <div class="vs">
+            <div class="public" id="publicPrice">–</div>
+            <div class="sub">prix public</div>
+          </div>
+        </div>
+        <p class="saving" id="saving"></p>
+        <p class="warn" id="sizeWarn" hidden></p>
+
+        <h3>Plus vous êtes, moins c'est cher</h3>
+        <table class="sizes" id="sizes"><tbody></tbody></table>
+
+        <h3>Les jours autour de ta date</h3>
+        <div class="bars" id="bars" role="img" aria-label="Prix Ouik par jour autour de ta date"></div>
+        <p class="hint" id="cheapest"></p>
+
+        <a class="primary as-btn" id="organize" href="https://www.ouik-serrechevalier.ski/organize" target="_blank" rel="noopener">Créer mon groupe sur Ouik</a>
+      </article>
+
+      <article class="card">
+        <div class="head-row">
+          <h2>Groupes et liens trouvés</h2>
+          <span class="count" id="linkCount"></span>
+        </div>
+        <div id="links"></div>
+        <p class="sources" id="sources"></p>
+      </article>
+    </section>
+
+    <article class="card">
+      <h2>Ajouter un lien de groupe</h2>
+      <p class="hint">Tu as vu un lien Ouik sur Facebook ou ailleurs ? Colle-le ici (ou utilise « Partager » vers OuikFinder sur Android). Il apparaîtra dans les résultats.</p>
+      <form id="addLink" class="add">
+        <input type="url" id="addUrl" placeholder="https://www.ouik-serrechevalier.ski/group/…" required>
+        <input type="date" id="addDate" min="2026-12-05" max="2027-04-18" aria-label="Date du groupe">
+        <button type="submit">Ajouter</button>
+      </form>
+      <p class="hint" id="addMsg"></p>
+    </article>
+
+    <article class="card">
+      <h2>À vérifier aussi</h2>
+      <div class="quick">
+        <a href="https://www.facebook.com/groups/484792575772143/" target="_blank" rel="noopener">Groupe Facebook Ouik</a>
+        <a href="https://www.ouikalendar.fr/" target="_blank" rel="noopener">Ouikalendar</a>
+        <a href="https://www.skipass.com/forum-station/serre-chevalier/forum.html" target="_blank" rel="noopener">Forum Skipass</a>
+        <a href="https://www.1parrainage.com/offre_parrainage_Skialacarte.php" target="_blank" rel="noopener">Parrainage Holiski</a>
+        <a href="https://www.serrechevalier-pass.com" target="_blank" rel="noopener">E-shop officiel</a>
+      </div>
+    </article>
+  </main>
+
+  <footer>
+    <p>Prix lus en direct sur Ouik au moment de ta recherche. OuikFinder n'est pas lié à Ouik ni à Serre Chevalier.</p>
+  </footer>
+
+  <template id="linkTpl">
+    <div class="link">
+      <div class="meta"><span class="badge"></span><span class="src"></span><span class="when"></span></div>
+      <p class="snippet"></p>
+      <div class="actions">
+        <a class="join" target="_blank" rel="noopener">Rejoindre le groupe</a>
+        <a class="open" target="_blank" rel="noopener">Voir le message</a>
+      </div>
+    </div>
+  </template>
+
+  <script src="config.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
