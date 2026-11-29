@@ -18,7 +18,7 @@ Appli web installable (PWA) qui trouve **le forfait de ski le moins cher à Serr
      - rejoindre un groupe existant et attendre qu'il grossisse (prix maintenant, prix s'il est complet à 8, seuil où il passe devant, jauge des places) ;
      - créer un groupe Ouik et trouver des skieurs.
    - **Autres options disponibles tout de suite**.
-   - **Groupes à rejoindre** trouvés (Ouikalendar, forums, web, liens partagés).
+   - **Groupes à rejoindre** trouvés (Ouikalendar, Facebook, forums, web et liens partagés).
    - **Ouik autour de ta date** (±7 jours, touche un jour pour relancer), **Ouik selon la taille du groupe**, **Sites consultés** (tout ce qui a été interrogé, avec le résultat).
 3. **Ouikalendar** est lu ensuite par la VM du bureau (≈ 15 à 60 s) : un bandeau indique la lecture en cours, et les groupes s'ajoutent à l'écran dès qu'ils arrivent.
 4. **Surveiller** (bouton à côté d'un groupe à faire grossir) : l'appli t'envoie une notification
@@ -65,13 +65,15 @@ Relais Supabase – Edge Function « search » (projet ouik-serre-che)
    ├─ Forum Skipass Serre Chevalier
    ├─ Recherche web Brave (secret BRAVE_API_KEY)
    ├─ Liens partagés (table shared_links)
+   ├─ Invitations Facebook vérifiées (index avec l’URL du post d’origine)
    ├─ Ouikalendar → dépose une demande dans vm_jobs et attend la VM (2 min max)
    └─ Notifications Web Push (clés VAPID dans app_config)
           ▲
           │  HTTPS sortant uniquement (aucun port ouvert, pas de tunnel)
 VM Windows du bureau – lecteur Ouikalendar (Python + Playwright/Chromium invisible)
    ├─ toutes les 4 s : vm_take_job → lit Ouikalendar → vm_finish_job
-   └─ toutes les 2 h (7h-22h) : vm_watch_dates → lit les dates surveillées → POST /search/watch-report
+   ├─ toutes les 2 h (7h-22h) : vm_watch_dates → lit les dates surveillées → POST /search/watch-report
+   └─ toutes les 2 h si activé : fil Facebook → vérification Ouik → POST /search/facebook-report
 ```
 
 Le relais ne tourne que pendant une requête. La seule tâche périodique est celle de la VM.
@@ -83,15 +85,19 @@ Le relais ne tourne que pendant une requête. La seule tâche périodique est ce
 | `web/` | La PWA : `index.html`, `app.js`, `style.css`, `config.js` (URL du relais, clé anon, clé publique VAPID), `sw.js` (cache + notifications), `share.html` (réception des partages), `manifest.webmanifest`, `icons/`. Publiée telle quelle sur la branche `gh-pages`. |
 | `supabase/functions/search/index.ts` | Le relais (tout le code serveur). |
 | `supabase/schema.sql` | Tables, fonctions et règles de sécurité de la base. |
-| `vm/` | Lecteur Ouikalendar pour la VM Windows et son installeur (`install.bat`, `install.ps1`, `ouikalendar_service.py`, `start.bat`, `requirements.txt`, `config.env.example`). |
+| `vm/` | Lecteurs Ouikalendar et Facebook pour Windows et leur installeur (`install.bat`, `install.ps1`, `ouikalendar_service.py`, `supervise.py`, `start.bat`, `requirements.txt`, `config.env.example`). |
 | `docs/technique.md` | Fonctionnement détaillé, routes, formats, déploiement, dépannage, historique. |
 
 ## Installer / mettre à jour le lecteur sur la VM
 
 1. Mets `install.bat` et ton `config.env` (modèle : `vm/config.env.example`) dans un même dossier sur la VM.
-2. Double-clic sur `install.bat`, accepte la demande d'administrateur. Il télécharge toujours la dernière version de l'installeur depuis GitHub et affiche sa version (actuelle : **v10 – 29/11/2026 16h00**).
+2. Double-clic sur `install.bat`, accepte la demande d'administrateur. Il télécharge toujours la dernière version de l'installeur depuis GitHub et affiche sa version (actuelle : **v12**).
 3. Il installe Python 3.12, Playwright et Chromium, copie le module dans `C:\OuikFinder\vm`, crée la tâche planifiée « OuikFinder » au démarrage (demande ton mot de passe Windows), lance le service et attend « relais OK ».
 
-Journal : `C:\OuikFinder\vm\service.log`. Détails et dépannage : [docs/technique.md](docs/technique.md#4-lecteur-ouikalendar-vm-windows).
+Le superviseur Windows relance le lecteur en cas d’arrêt ou de blocage. Le journal `C:\OuikFinder\vm\service.log` indique la cause et la relance. Une pause de sécurité Facebook reste en place jusqu’à la vérification manuelle. Détails et dépannage : [docs/technique.md](docs/technique.md#4-lecteur-ouikalendar-vm-windows).
 
-Le groupe Facebook « OUIK Serre Chevalier » **n'est pas lu** (Facebook bloque les navigateurs pilotés et la double authentification) : pour un lien vu sur Facebook, utilise « Partager » vers SerreCheap ou la case « Ajouter un lien ».
+### Invitations Facebook
+
+Dans **Groupes à rejoindre**, un résultat provenant de Facebook propose le bouton **Voir le post Facebook**. Quand la même invitation se trouve aussi dans Ouikalendar, une seule fiche affiche les deux sources. Les invitations Facebook sont vérifiées sur Ouik pour la date de début, la durée et le nombre de places.
+
+L'installeur utilise toujours `install.bat` et `config.env`. La collecte Facebook est désactivée par défaut. Son activation requiert l'autorisation préalable de Meta et une connexion manuelle dans le navigateur isolé ouvert par `facebook-login.bat`. Les détails, les statuts de collecte et la procédure d'activation figurent dans la [documentation technique](docs/technique.md#collecte-facebook-optionnelle).
