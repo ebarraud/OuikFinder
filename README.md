@@ -15,7 +15,7 @@ Relais Supabase (Edge Function « search », projet ouik-serre-che)
    ├─ Forum Skipass Serre Chevalier
    ├─ Recherche web Brave (optionnelle, secret BRAVE_API_KEY)
    ├─ Liens partagés depuis le téléphone (table shared_links)
-   └─ Module Facebook sur la VM du bureau (via tunnel Cloudflare)
+   └─ Lecteur Ouikalendar sur la VM du bureau (via tunnel Cloudflare)
 ```
 
 Rien ne tourne en tâche de fond : le relais ne travaille que pendant une recherche.
@@ -26,7 +26,7 @@ Rien ne tourne en tâche de fond : le relais ne travaille que pendant une recher
 |---|---|
 | `web/` | La PWA (publiée sur la branche `gh-pages`) |
 | `supabase/functions/search/` | Le relais |
-| `vm-facebook/` | Le module Facebook pour la VM Windows |
+| `vm/` | Le lecteur Ouikalendar pour la VM Windows |
 
 ## Installer l'appli sur le téléphone
 
@@ -35,31 +35,19 @@ Rien ne tourne en tâche de fond : le relais ne travaille que pendant une recher
   Pour partager un lien depuis Facebook : appli **Raccourcis** → nouveau raccourci → « Afficher dans la feuille de partage » (types : URL, texte) → action « Ouvrir les URL » avec
   `https://ebarraud.github.io/OuikFinder/share.html?text=` suivi de la variable *Entrée du raccourci* (encodée avec l'action « Encoder en URL »). Nomme-le « OuikFinder ».
 
-## Module Facebook sur la VM Windows
+## Lecteur Ouikalendar sur la VM Windows
 
-### Installation automatique (recommandée)
+Ouikalendar (https://www.ouikalendar.fr/) est le calendrier où le groupe Facebook « Ouik Serre Chevalier » invite à déposer les liens de groupes. Il ne s'affiche que dans un navigateur : la VM l'ouvre en mode invisible, comme un visiteur (sans connexion), va au mois de la recherche, ouvre la fiche de chaque groupe et renvoie ceux qui tombent sur les jours demandés (date, places, prix, capitaine, lien Ouik). Une lecture par mois toutes les 10 minutes au maximum.
 
-1. Mets `install.bat` (dossier `vm-facebook`) et ton `config.env` dans un même dossier sur la VM.
+### Installation
+
+1. Mets `install.bat` (dossier `vm`) et ton `config.env` dans un même dossier sur la VM.
 2. Double-clic sur `install.bat` et accepte la demande d'administrateur.
-3. Le script installe Python et Chromium, télécharge le module et cloudflared dans `C:\OuikFinder\vm-facebook`, ouvre une fenêtre pour te connecter à Facebook, demande ton mot de passe Windows pour la tâche de démarrage, puis lance et teste le service.
+3. Le script installe Python, Playwright et Chromium, télécharge le module et cloudflared dans `C:\OuikFinder\vm`, demande ton mot de passe Windows pour la tâche de démarrage, puis lance et teste le service.
 
-Journal du service : `C:\OuikFinder\vm-facebook\service.log`.
+Journal : `C:\OuikFinder\vm\service.log`.
 
-### Installation manuelle
-
-1. Installe **Python 3.12** (cocher « Add python.exe to PATH »).
-2. Copie le dossier `vm-facebook` sur la VM, par exemple dans `C:\OuikFinder\vm-facebook`.
-3. Dans ce dossier, ouvre un terminal et lance :
-   ```
-   pip install -r requirements.txt
-   python -m playwright install chromium
-   ```
-4. Télécharge `cloudflared-windows-amd64.exe` depuis https://github.com/cloudflare/cloudflared/releases/latest , renomme-le `cloudflared.exe` et mets-le dans le dossier.
-5. Copie `config.env.example` en `config.env` et colle la clé OUIKFINDER_KEY reçue.
-6. Connexion Facebook (une seule fois) : `python login.py`, connecte-toi dans la fenêtre, vérifie que tu vois le groupe, puis Entrée.
-7. Lancement : double-clic sur `start.bat`. Pour un démarrage automatique : Planificateur de tâches → « Au démarrage de l'ordinateur » → programme `start.bat`, cocher « Exécuter même si l'utilisateur n'est pas connecté ».
-
-Le service lit le groupe au maximum une fois toutes les 5 minutes et ne fait aucune action sur Facebook. C'est tout de même contraire aux conditions de Facebook : en cas de vérification demandée par Facebook, relance `login.py`.
+Le groupe Facebook n'est pas lu automatiquement (Facebook bloque les navigateurs pilotés) : pour un lien vu sur Facebook, utilise « Partager » vers OuikFinder ou la case « Ajouter un lien ».
 
 ## Recherche web (optionnelle)
 

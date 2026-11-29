@@ -3,7 +3,7 @@
 //
 // GET  /search?date=AAAA-MM-JJ&days=N&skiers=N  → prix Ouik + liens trouvés
 // POST /search/share     {url, date?, note?}     → enregistre un lien partagé depuis Facebook
-// POST /search/register  {url}  + header x-key   → la VM du bureau annonce l'adresse de son tunnel
+// POST /search/register  {url, token} + header x-key → la VM du bureau annonce l'adresse de son tunnel (lecteur Ouikalendar)
 
 import { createClient } from "npm:@supabase/supabase-js@2";
 
@@ -275,7 +275,7 @@ async function braveSearch(date: string, days: number): Promise<Item[]> {
   return pages.flatMap((p) => (p.status === "fulfilled" ? p.value : []));
 }
 
-// ---------- 3. Groupe Facebook via la VM du bureau ----------
+// ---------- 3. Ouikalendar, lu par la VM du bureau ----------
 async function sha256(s: string) {
   const b = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
   return [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("");
@@ -285,12 +285,12 @@ async function config(key: string) {
   return data;
 }
 
-async function facebook(date: string, days: number): Promise<{ status: string; items: Item[] }> {
+async function ouikalendar(date: string, days: number): Promise<{ status: string; items: Item[] }> {
   const ep = await config("fb_endpoint");
   if (!ep) return { status: "non configuré", items: [] };
   const token = (await config("fb_token"))?.value ?? "";
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 45000);
+  const timer = setTimeout(() => ctrl.abort(), 100000);
   try {
     const r = await fetch(`${ep.value}/search?date=${date}&days=${days}`, {
       headers: { "x-token": token },
@@ -299,10 +299,10 @@ async function facebook(date: string, days: number): Promise<{ status: string; i
     if (!r.ok) return { status: `erreur ${r.status}`, items: [] };
     const j = await r.json();
     const items: Item[] = (j.items ?? []).map((x: any) => {
-      const dates = findDates(String(x.text ?? ""));
+      const dates: string[] = Array.isArray(x.dates) && x.dates.length ? x.dates : findDates(String(x.text ?? ""));
       return {
-        source: "Facebook",
-        page: x.permalink ?? "https://www.facebook.com/groups/484792575772143/",
+        source: "Ouikalendar",
+        page: x.permalink ?? "https://www.ouikalendar.fr/",
         ouikLink: x.ouikLink ?? null,
         snippet: String(x.text ?? "").replace(/\s+/g, " ").slice(0, 220),
         dates,
@@ -373,19 +373,19 @@ Deno.serve(async (req) => {
       const days = Math.min(6, Math.max(1, +(url.searchParams.get("days") ?? 1)));
       const skiers = Math.min(20, Math.max(1, +(url.searchParams.get("skiers") ?? 4)));
 
-      const [prices, skipass, web, fb, share] = await Promise.allSettled([
+      const [prices, skipass, web, okal, share] = await Promise.allSettled([
         ouikPrices(date, Math.min(days, 5), skiers),
         skipassForum(date, days),
         braveSearch(date, days),
-        facebook(date, days),
+        ouikalendar(date, days),
         shared(date, days),
       ]);
       const val = <T>(p: PromiseSettledResult<T>, d: T) => (p.status === "fulfilled" ? p.value : d);
-      const fbRes = val(fb, { status: "erreur", items: [] as Item[] });
-      const all = [...val(share, []), ...fbRes.items, ...val(skipass, []), ...val(web, [])];
+      const okRes = val(okal, { status: "erreur", items: [] as Item[] });
+      const all = [...val(share, []), ...okRes.items, ...val(skipass, []), ...val(web, [])];
       const dedup = [...new Map(all.map((it) => [(it.ouikLink ?? it.page) + "|" + it.snippet.slice(0, 60), it])).values()]
         .filter((it) => it.match !== "autre")
-        .filter((it) => it.match !== "inconnue" || it.ouikLink || it.source === "Facebook")
+        .filter((it) => it.match !== "inconnue" || it.ouikLink || it.source === "Ouikalendar")
         .sort((a, b) => (RANK[a.match] - RANK[b.match]) || (+!!b.ouikLink - +!!a.ouikLink));
 
       return json({
@@ -396,7 +396,7 @@ Deno.serve(async (req) => {
           ouik: prices.status === "fulfilled" && prices.value.ok ? "ok" : "indisponible",
           skipass: skipass.status === "fulfilled" ? "ok" : "indisponible",
           web: Deno.env.get("BRAVE_API_KEY") ? (web.status === "fulfilled" ? "ok" : "indisponible") : "non configuré",
-          facebook: fbRes.status,
+          ouikalendar: okRes.status,
         },
         generatedAt: new Date().toISOString(),
       });

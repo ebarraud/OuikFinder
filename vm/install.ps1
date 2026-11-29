@@ -1,11 +1,11 @@
-﻿# OuikFinder - installation complete du module Facebook sur la VM Windows
+﻿# OuikFinder - installation complete du lecteur Ouikalendar sur la VM Windows
 # Lance-le via install.bat (droits administrateur). Place config.env dans le meme dossier.
 
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
-$Dest     = "C:\OuikFinder\vm-facebook"
+$Dest     = "C:\OuikFinder\vm"
 $RepoZip  = "https://github.com/ebarraud/OuikFinder/archive/refs/heads/main.zip"
 $CfUrl    = "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe"
 $PyUrl    = "https://www.python.org/ftp/python/3.12.8/python-3.12.8-amd64.exe"
@@ -27,7 +27,7 @@ if (-not (Test-Path $cfg)) {
   $alt = Join-Path $Here "config.env.txt"
   if (Test-Path $alt) { Rename-Item $alt "config.env"; } else { Fail "config.env introuvable a cote de install.bat." }
 }
-Write-Host "Installation d'OuikFinder (module Facebook) dans $Dest" -ForegroundColor Yellow
+Write-Host "Installation d'OuikFinder (lecteur Ouikalendar) dans $Dest" -ForegroundColor Yellow
 
 # --- 1. Python ---
 Step 1 "Python 3.12"
@@ -58,7 +58,7 @@ Invoke-WebRequest $RepoZip -OutFile $zip
 if (Test-Path $tmp) { Remove-Item $tmp -Recurse -Force }
 Expand-Archive $zip -DestinationPath $tmp -Force
 New-Item -ItemType Directory -Force -Path $Dest | Out-Null
-Copy-Item (Join-Path $tmp "OuikFinder-main\vm-facebook\*") $Dest -Recurse -Force
+Copy-Item (Join-Path $tmp "OuikFinder-main\vm\*") $Dest -Recurse -Force
 Copy-Item $cfg (Join-Path $Dest "config.env") -Force
 Ok "copies dans $Dest"
 
@@ -80,19 +80,10 @@ Step 5 "Tunnel Cloudflare"
 Invoke-WebRequest $CfUrl -OutFile (Join-Path $Dest "cloudflared.exe")
 Ok "cloudflared.exe telecharge"
 
-# --- 6. connexion Facebook ---
-Step 6 "Connexion a Facebook"
-if (Test-Path (Join-Path $Dest "chrome-profile")) {
-  $again = Read-Host "  Une session Facebook existe deja. La refaire ? (o/N)"
-} else { $again = "o" }
-if ($again -match "^[oOyY]") {
-  Write-Host "  Une fenetre va s'ouvrir : connecte-toi a Facebook et verifie que tu vois le groupe Ouik." -ForegroundColor Yellow
-  Push-Location $Dest
-  & $PythonExe login.py
-  Pop-Location
-}
-if (-not (Test-Path (Join-Path $Dest "chrome-profile"))) { Fail "pas de session Facebook enregistree." }
-Ok "session Facebook enregistree"
+# --- 6. nettoyage de l'ancien module Facebook ---
+Step 6 "Nettoyage"
+if (Test-Path "C:\OuikFinder\vm-facebook") { Remove-Item "C:\OuikFinder\vm-facebook" -Recurse -Force -ErrorAction SilentlyContinue }
+Ok "ancien module Facebook supprime (s'il existait)"
 
 # --- 7. tache de demarrage automatique ---
 Step 7 "Demarrage automatique"
@@ -125,8 +116,8 @@ for ($i = 0; $i -lt 45; $i++) {
 }
 Write-Host ""
 if ($okRun) {
-  Write-Host "TERMINE : le module Facebook tourne et est relie a l'appli." -ForegroundColor Green
-  Write-Host "Lance une recherche sur ton telephone : la ligne 'Facebook' doit afficher 'ok'."
+  Write-Host "TERMINE : le lecteur Ouikalendar tourne et est relie a l'appli." -ForegroundColor Green
+  Write-Host "Lance une recherche sur ton telephone : la ligne 'Ouikalendar' doit afficher 'ok'."
 } else {
   Write-Host "Le service ne s'est pas annonce. Dernieres lignes du journal :" -ForegroundColor Red
   if (Test-Path $log) { Get-Content $log -Tail 15 } else { Write-Host "(pas de journal)" }

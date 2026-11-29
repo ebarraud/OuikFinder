@@ -1,6 +1,6 @@
-vm-facebook/config.env
-vm-facebook/chrome-profile/
-vm-facebook/cloudflared.exe
+vm/config.env
+vm/chrome-profile/
+vm/cloudflared.exe
 __pycache__/
 *.pyc
-vm-facebook/service.log
+vm/service.log
