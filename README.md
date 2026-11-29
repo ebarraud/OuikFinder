@@ -37,6 +37,16 @@ Rien ne tourne en tâche de fond : le relais ne travaille que pendant une recher
 
 ## Module Facebook sur la VM Windows
 
+### Installation automatique (recommandée)
+
+1. Mets `install.bat` (dossier `vm-facebook`) et ton `config.env` dans un même dossier sur la VM.
+2. Double-clic sur `install.bat` et accepte la demande d'administrateur.
+3. Le script installe Python et Chromium, télécharge le module et cloudflared dans `C:\OuikFinder\vm-facebook`, ouvre une fenêtre pour te connecter à Facebook, demande ton mot de passe Windows pour la tâche de démarrage, puis lance et teste le service.
+
+Journal du service : `C:\OuikFinder\vm-facebook\service.log`.
+
+### Installation manuelle
+
 1. Installe **Python 3.12** (cocher « Add python.exe to PATH »).
 2. Copie le dossier `vm-facebook` sur la VM, par exemple dans `C:\OuikFinder\vm-facebook`.
 3. Dans ce dossier, ouvre un terminal et lance :

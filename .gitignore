@@ -3,3 +3,4 @@ vm-facebook/chrome-profile/
 vm-facebook/cloudflared.exe
 __pycache__/
 *.pyc
+vm-facebook/service.log
