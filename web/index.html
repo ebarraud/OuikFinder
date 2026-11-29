@@ -12,7 +12,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="SerreCheap">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <link rel="stylesheet" href="style.css?v=11">
+  <link rel="stylesheet" href="style.css?v=12">
 </head>
 <body>
   <header class="top">
@@ -22,6 +22,12 @@
       <p>Ton forfait Serre Che au meilleur prix</p>
     </div>
   </header>
+  <!-- barre de suivi de la lecture des groupes Ouik (reste visible en faisant défiler) -->
+  <div class="ouikbar" id="ouikBar" role="status" aria-live="polite" hidden>
+    <span class="spin" aria-hidden="true"></span><span class="ouikbar-text" id="ouikText"></span>
+    <button type="button" class="ouikbar-go" id="ouikGo" hidden>Voir ↓</button>
+    <i class="ouikbar-progress" id="ouikProgress"></i>
+  </div>
 
   <main>
     <!-- ======= RECHERCHE ======= -->
@@ -78,8 +84,9 @@
 
     <!-- ======= RÉSULTATS ======= -->
     <section id="results" hidden>
-      <p class="vm-status" id="vmStatus" hidden><span class="spin"></span><span id="vmText">Lecture de Ouikalendar en cours (jusqu'à 1 min)… les groupes s'ajouteront ici.</span></p>
       <article class="hero" id="hero">
+        <p class="hero-status" id="heroStatus" hidden></p>
+        <p class="hero-new" id="heroNew" hidden></p>
         <p class="hero-kicker" id="heroKicker"></p>
         <p class="hero-price" id="heroPrice"></p>
         <p class="hero-label" id="heroLabel"></p>
@@ -158,6 +165,6 @@
   </template>
 
   <script src="config.js"></script>
-  <script src="app.js?v=12"></script>
+  <script src="app.js?v=13"></script>
 </body>
 </html>
