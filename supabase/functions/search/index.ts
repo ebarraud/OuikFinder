@@ -393,6 +393,17 @@ async function shared(date: string, days: number): Promise<Item[]> {
   }).filter((it) => it.match !== "autre");
 }
 
+// ---------- vraie proposition de groupe ? ----------
+// On ne garde que : un lien de groupe Ouik, une fiche Ouikalendar, un lien partagé,
+// ou un message qui propose / cherche un groupe (places, rejoindre, on est 3…).
+// Les articles qui parlent simplement de Ouik ou de la station sont écartés.
+const OFFER_RE = /\b(reste|restent|il reste|places?|rejoindre|rejoignez|rejoins|se grouper|grouper|on est \d|nous sommes \d|on cherche|je cherche|cherche \d|recherche \d|int[ée]ress[ée]s?|compl[ée]ter|capitaine|lien du groupe|mon groupe|notre groupe|join|spots? left|looking for|anyone|dm me|mp)\b/i;
+function isGroupOffer(it: Item) {
+  if (it.ouikLink) return true;
+  if (it.source === "Ouikalendar" || it.source === "Partagé") return true;
+  return /grou?pe?|tribu|ouik/i.test(it.snippet) && OFFER_RE.test(it.snippet);
+}
+
 // ---------- routeur ----------
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
@@ -429,6 +440,7 @@ Deno.serve(async (req) => {
       const wb = val(web, { items: [] as Item[], pages: [] as Consulted[] });
       const all = [...val(share, []), ...okRes.items, ...skp.items, ...wb.items];
       const dedup = [...new Map(all.map((it) => [(it.ouikLink ?? it.page) + "|" + it.snippet.slice(0, 60), it])).values()]
+        .filter(isGroupOffer)
         .filter((it) => it.match !== "autre")
         .filter((it) => it.match !== "inconnue" || it.ouikLink || it.source === "Ouikalendar")
         .sort((a, b) => (RANK[a.match] - RANK[b.match]) || (+!!b.ouikLink - +!!a.ouikLink));
