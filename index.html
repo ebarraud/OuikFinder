@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>OuikFinder – forfaits Serre Che moins chers</title>
-  <meta name="description" content="Trouve le forfait Ouik le moins cher pour ta sortie à Serre Chevalier.">
+  <title>OuikFinder – le forfait Serre Che le moins cher</title>
+  <meta name="description" content="Pour un jour donné, compare Ouik, Holiski, les groupes à rejoindre et le prix public à Serre Chevalier.">
   <meta name="theme-color" content="#0b3a5b">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon-192.png">
@@ -12,129 +12,136 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="OuikFinder">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <link rel="stylesheet" href="style.css?v=5">
+  <link rel="stylesheet" href="style.css?v=6">
 </head>
 <body>
   <header class="top">
-    <div class="brand">
-      <img src="icons/icon-192.png" alt="" width="36" height="36">
-      <div>
-        <h1>OuikFinder</h1>
-        <p>Forfaits Serre Chevalier au meilleur prix</p>
-      </div>
+    <img src="icons/icon-192.png" alt="" width="34" height="34">
+    <div>
+      <h1>OuikFinder</h1>
+      <p>Le forfait Serre Che le moins cher, jour par jour</p>
     </div>
   </header>
 
   <main>
-    <form id="search" class="card form" autocomplete="off">
-      <label>
-        <span>Date de la sortie</span>
-        <input type="date" id="date" required min="2026-12-05" max="2027-04-18">
-      </label>
-      <div class="row">
-        <label>
-          <span>Jours</span>
-          <select id="days">
-            <option selected>1</option><option>2</option><option>3</option>
-            <option>4</option><option>5</option><option>6</option>
-          </select>
-        </label>
-        <label>
-          <span>Skieurs</span>
+    <!-- ======= RECHERCHE ======= -->
+    <form id="search" class="card search" autocomplete="off" novalidate>
+      <fieldset>
+        <legend>Quel jour ?</legend>
+        <div class="chips" id="quickDates" role="group" aria-label="Dates rapides"></div>
+        <input type="date" id="date" required min="2026-12-05" max="2027-04-18" aria-label="Date de la sortie">
+        <p class="hint" id="deadline"></p>
+      </fieldset>
+
+      <div class="two">
+        <fieldset>
+          <legend>Combien de jours ?</legend>
+          <div class="segmented" id="days" role="radiogroup" aria-label="Nombre de jours">
+            <button type="button" role="radio" data-v="1" aria-checked="true">1</button>
+            <button type="button" role="radio" data-v="2" aria-checked="false">2</button>
+            <button type="button" role="radio" data-v="3" aria-checked="false">3</button>
+            <button type="button" role="radio" data-v="4" aria-checked="false">4</button>
+            <button type="button" role="radio" data-v="5" aria-checked="false">5</button>
+            <button type="button" role="radio" data-v="6" aria-checked="false">6</button>
+          </div>
+        </fieldset>
+        <fieldset>
+          <legend>Combien de skieurs ?</legend>
           <div class="stepper">
             <button type="button" data-step="-1" aria-label="Un skieur de moins">−</button>
-            <input type="number" id="skiers" min="1" max="20" value="1" inputmode="numeric">
+            <output id="skiersOut" aria-live="polite">1</output>
             <button type="button" data-step="1" aria-label="Un skieur de plus">+</button>
           </div>
-        </label>
+        </fieldset>
       </div>
-      <button type="submit" class="primary" id="go">Chercher</button>
-      <p class="hint" id="deadline"></p>
+
+      <button type="submit" class="cta" id="go">Trouver le meilleur prix</button>
     </form>
 
-    <div id="notice" class="notice" hidden></div>
+    <!-- ======= CHARGEMENT ======= -->
+    <section id="loading" class="card loading" hidden aria-live="polite">
+      <div class="spinner" aria-hidden="true"></div>
+      <h2>Je compare les prix pour toi…</h2>
+      <ul class="checklist" id="checklist"></ul>
+    </section>
 
+    <div id="toast" class="toast" role="status" hidden></div>
+
+    <!-- ======= RÉSULTATS ======= -->
     <section id="results" hidden>
-      <article class="card best-card">
-        <h2 id="bestTitle">Le meilleur prix pour ta date</h2>
-        <ol class="options" id="options"></ol>
-        <p class="hint">Prix par personne pour toute la durée choisie, du moins cher au plus cher.</p>
-      </article>
-
-      <article class="card" id="priceCard">
-        <h2>Détail Ouik</h2>
-        <div class="big">
-          <div>
-            <div class="amount" id="perDay">–</div>
-            <div class="sub" id="perDayLabel">par personne et par jour</div>
-          </div>
-          <div class="vs">
-            <div class="public" id="publicPrice">–</div>
-            <div class="sub">prix public</div>
-          </div>
-        </div>
-        <p class="saving" id="saving"></p>
-        <p class="warn" id="sizeWarn" hidden></p>
-
-        <h3>Plus vous êtes, moins c'est cher</h3>
-        <table class="sizes" id="sizes"><tbody></tbody></table>
-
-        <h3>Les jours autour de ta date</h3>
-        <div class="bars" id="bars" role="img" aria-label="Prix Ouik par jour autour de ta date"></div>
-        <p class="hint" id="cheapest"></p>
-
-        <a class="primary as-btn" id="organize" href="https://www.ouik-serrechevalier.ski/organize" target="_blank" rel="noopener">Créer mon groupe sur Ouik</a>
+      <article class="hero" id="hero">
+        <p class="hero-kicker" id="heroKicker"></p>
+        <p class="hero-price" id="heroPrice"></p>
+        <p class="hero-label" id="heroLabel"></p>
+        <p class="hero-saving" id="heroSaving"></p>
+        <p class="hero-note" id="heroNote"></p>
+        <a class="cta light" id="heroGo" target="_blank" rel="noopener">Y aller</a>
       </article>
 
       <article class="card">
-        <div class="head-row">
-          <h2>Groupes et liens trouvés</h2>
-          <span class="count" id="linkCount"></span>
-        </div>
-        <div id="links"></div>
-        <p class="sources" id="sources"></p>
+        <h2>Les autres options</h2>
+        <ol class="options" id="options"></ol>
+        <p class="hint">Prix par personne pour toute la durée choisie.</p>
       </article>
+
+      <article class="card">
+        <div class="h-row"><h2>Groupes à rejoindre</h2><span class="pill" id="linkCount">0</span></div>
+        <div id="links"></div>
+      </article>
+
+      <article class="card" id="calendarCard">
+        <h2>Ouik autour de ta date</h2>
+        <p class="hint" id="calHint">Touche un jour pour relancer la recherche à cette date.</p>
+        <div class="bars" id="bars"></div>
+        <div class="legend"><span><i class="sw sel"></i>tes jours</span><span><i class="sw best"></i>le moins cher</span></div>
+      </article>
+
+      <details class="card fold">
+        <summary><h2>Ouik selon la taille du groupe</h2></summary>
+        <table class="sizes" id="sizes"><tbody></tbody></table>
+      </details>
+
+      <details class="card fold" id="sourcesCard">
+        <summary><h2>Sites consultés <span class="pill" id="srcCount">0</span></h2></summary>
+        <p class="hint" id="srcSummary"></p>
+        <div id="sources"></div>
+      </details>
     </section>
 
-    <article class="card">
-      <h2>Ajouter un lien de groupe</h2>
-      <p class="hint">Tu as vu un lien Ouik sur Facebook ou ailleurs ? Colle-le ici (ou utilise « Partager » vers OuikFinder sur Android). Il apparaîtra dans les résultats.</p>
+    <!-- ======= AJOUT DE LIEN ======= -->
+    <details class="card fold">
+      <summary><h2>Tu as un lien de groupe Ouik ?</h2></summary>
+      <p class="hint">Colle-le ici (ou, sur Android, « Partager » → OuikFinder depuis Facebook). Il apparaîtra dans les recherches à sa date.</p>
       <form id="addLink" class="add">
         <input type="url" id="addUrl" placeholder="https://www.ouik-serrechevalier.ski/group/…" required>
         <input type="date" id="addDate" min="2026-12-05" max="2027-04-18" aria-label="Date du groupe">
         <button type="submit">Ajouter</button>
       </form>
       <p class="hint" id="addMsg"></p>
-    </article>
+    </details>
 
-    <article class="card">
-      <h2>À vérifier aussi</h2>
-      <div class="quick">
-        <a href="https://www.facebook.com/groups/484792575772143/" target="_blank" rel="noopener">Groupe Facebook Ouik</a>
-        <a href="https://www.ouikalendar.fr/" target="_blank" rel="noopener">Ouikalendar</a>
-        <a href="https://www.skipass.com/forum-station/serre-chevalier/forum.html" target="_blank" rel="noopener">Forum Skipass</a>
-        <a href="https://www.1parrainage.com/offre_parrainage_Skialacarte.php" target="_blank" rel="noopener">Parrainage Holiski</a>
-        <a href="https://www.serrechevalier-pass.com" target="_blank" rel="noopener">E-shop officiel</a>
-      </div>
-    </article>
+    <nav class="card quick" aria-label="Liens utiles">
+      <h2>Raccourcis</h2>
+      <a href="https://www.ouik-serrechevalier.ski/organize" target="_blank" rel="noopener">Ouik</a>
+      <a href="https://www.ouikalendar.fr/" target="_blank" rel="noopener">Ouikalendar</a>
+      <a href="https://www.holiskiserrechevalier.com/" target="_blank" rel="noopener">Holiski</a>
+      <a href="https://www.facebook.com/groups/484792575772143/" target="_blank" rel="noopener">Groupe Facebook Ouik</a>
+      <a href="https://www.skipass.com/forum-station/serre-chevalier/forum.html" target="_blank" rel="noopener">Forum Skipass</a>
+      <a href="https://www.serrechevalier-pass.com/" target="_blank" rel="noopener">E-shop officiel</a>
+    </nav>
   </main>
 
-  <footer>
-    <p>Prix lus en direct sur Ouik au moment de ta recherche. OuikFinder n'est pas lié à Ouik ni à Serre Chevalier.</p>
-  </footer>
+  <footer>Prix lus en direct au moment de ta recherche. OuikFinder n'est lié ni à Ouik, ni à Holiski, ni à Serre Chevalier.</footer>
 
   <template id="linkTpl">
     <div class="link">
       <div class="meta"><span class="badge"></span><span class="src"></span><span class="when"></span></div>
       <p class="snippet"></p>
-      <div class="actions">
-        <a class="join" target="_blank" rel="noopener">Rejoindre le groupe</a>
-        <a class="open" target="_blank" rel="noopener">Voir le message</a>
-      </div>
+      <div class="actions"><a class="join" target="_blank" rel="noopener">Rejoindre</a><a class="open" target="_blank" rel="noopener">Voir le message</a></div>
     </div>
   </template>
 
   <script src="config.js"></script>
-  <script src="app.js?v=5"></script>
+  <script src="app.js?v=6"></script>
 </body>
 </html>

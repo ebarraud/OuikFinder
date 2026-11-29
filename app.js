@@ -1,197 +1,259 @@
 (() => {
   const { api, anonKey } = window.OUIKFINDER;
   const $ = (id) => document.getElementById(id);
+  const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
   const headers = { Authorization: `Bearer ${anonKey}`, apikey: anonKey };
-  const euro = (n) => n == null ? "–" : n.toLocaleString("fr-FR", { style: "currency", currency: "EUR" });
-  const frDate = (iso, opts = { weekday: "short", day: "numeric", month: "short" }) =>
+  const euro = (n) => (n == null ? "–" : n.toLocaleString("fr-FR", { style: "currency", currency: "EUR" }));
+  const fr = (iso, opts = { weekday: "short", day: "numeric", month: "short" }) =>
     new Date(iso + "T12:00:00").toLocaleDateString("fr-FR", opts);
+  const longDate = (iso) => fr(iso, { weekday: "long", day: "numeric", month: "long" });
   const todayIso = () => new Date().toLocaleDateString("sv-SE");
   const addDays = (iso, n) => { const d = new Date(iso + "T12:00:00"); d.setDate(d.getDate() + n); return d.toLocaleDateString("sv-SE"); };
   const safeUrl = (u) => (typeof u === "string" && /^https:\/\//i.test(u) ? u : null);
+  const SEASON_START = "2026-12-05", SEASON_END = "2027-04-18";
 
-  // ---------- formulaire ----------
-  const saved = (() => { try { return JSON.parse(localStorage.getItem("ouikfinder") || "{}"); } catch { return {}; } })();
-  const minDate = (() => { const t = addDays(todayIso(), 1); return t > "2026-12-05" ? t : "2026-12-05"; })();
+  // ---------- état du formulaire ----------
+  const state = { date: null, days: 1, skiers: 1 };
+  const minDate = (() => { const t = addDays(todayIso(), 1); return t > SEASON_START ? t : SEASON_START; })();
   $("date").min = minDate;
-  $("date").value = saved.date && saved.date >= minDate ? saved.date : minDate;
 
-  document.querySelectorAll("[data-step]").forEach((b) =>
-    b.addEventListener("click", () => {
-      const v = Math.min(20, Math.max(1, (+$("skiers").value || 1) + +b.dataset.step));
-      $("skiers").value = v;
-    }),
-  );
-
-  function updateDeadline() {
-    const d = $("date").value;
-    if (!d) return;
-    const veille = addDays(d, -1);
-    $("deadline").textContent = `Sur Ouik, il faut commander au plus tard la veille (${frDate(veille, { weekday: "long", day: "numeric", month: "long" })}) avant 22h59.`;
+  function setDate(iso) {
+    state.date = iso;
+    $("date").value = iso;
+    document.querySelectorAll("#quickDates .chip").forEach((c) => c.setAttribute("aria-pressed", String(c.dataset.v === iso)));
+    $("deadline").textContent = `À réserver sur Ouik au plus tard le ${longDate(addDays(iso, -1))} avant 22h59.`;
   }
-  $("date").addEventListener("change", updateDeadline);
-  updateDeadline();
+  function setDays(n) {
+    state.days = n;
+    document.querySelectorAll("#days button").forEach((b) => b.setAttribute("aria-checked", String(+b.dataset.v === n)));
+  }
+  function setSkiers(n) {
+    state.skiers = Math.min(20, Math.max(1, n));
+    $("skiersOut").textContent = state.skiers;
+  }
 
-  function notice(msg, kind = "info") {
-    const n = $("notice");
-    if (!msg) { n.hidden = true; return; }
-    n.textContent = msg;
-    n.className = `notice ${kind}`;
-    n.hidden = false;
+  // dates rapides : prochains samedis et dimanches de la saison
+  (function quickDates() {
+    const box = $("quickDates");
+    const picks = [];
+    let d = minDate;
+    while (picks.length < 6 && d <= SEASON_END) {
+      const wd = new Date(d + "T12:00:00").getDay();
+      if (wd === 6 || wd === 0) picks.push(d);
+      d = addDays(d, 1);
+    }
+    if (minDate !== picks[0]) picks.unshift(minDate);
+    picks.slice(0, 6).forEach((iso, i) => {
+      const b = el("button", "chip", i === 0 && iso === minDate && iso === addDays(todayIso(), 1) ? `Demain · ${fr(iso, { day: "numeric", month: "short" })}` : fr(iso));
+      b.type = "button";
+      b.dataset.v = iso;
+      b.addEventListener("click", () => setDate(iso));
+      box.appendChild(b);
+    });
+  })();
+
+  $("date").addEventListener("change", () => setDate($("date").value));
+  document.querySelectorAll("#days button").forEach((b) => b.addEventListener("click", () => setDays(+b.dataset.v)));
+  document.querySelectorAll("[data-step]").forEach((b) => b.addEventListener("click", () => setSkiers(state.skiers + +b.dataset.step)));
+
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem("ouikfinder") || "{}"); } catch {}
+  setDate(saved.date && saved.date >= minDate && saved.date <= SEASON_END ? saved.date : minDate);
+  setDays(1);
+  setSkiers(1);
+
+  function toast(msg, kind = "warn") {
+    const t = $("toast");
+    if (!msg) { t.hidden = true; return; }
+    t.textContent = msg;
+    t.className = `toast ${kind}`;
+    t.hidden = false;
+  }
+
+  // ---------- chargement ----------
+  const STEPS = ["Prix Ouik en direct", "Grille Holiski", "Prix public", "Ouikalendar (ta VM)", "Forum Skipass", "Recherche web (Brave)"];
+  let stepTimer = null;
+  function startLoading() {
+    $("results").hidden = true;
+    $("loading").hidden = false;
+    const ul = $("checklist");
+    ul.replaceChildren(...STEPS.map((s) => el("li", "", s)));
+    let i = 0;
+    clearInterval(stepTimer);
+    stepTimer = setInterval(() => {
+      if (i < STEPS.length - 1) ul.children[i++].classList.add("done");
+    }, 1600);
+    $("loading").scrollIntoView({ behavior: "smooth", block: "center" });
+  }
+  function stopLoading() {
+    clearInterval(stepTimer);
+    $("loading").hidden = true;
   }
 
   // ---------- recherche ----------
-  $("search").addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const date = $("date").value, days = +$("days").value, skiers = +$("skiers").value || 1;
-    try { localStorage.setItem("ouikfinder", JSON.stringify({ date, days, skiers })); } catch {}
+  async function search() {
+    if (!state.date) return;
+    try { localStorage.setItem("ouikfinder", JSON.stringify({ date: state.date })); } catch {}
+    toast("");
     $("go").disabled = true;
-    $("go").textContent = "Recherche en cours…";
-    notice("Je lis les prix Ouik et je fouille les forums… (jusqu'à 1 min 30 quand Ouikalendar est lu)");
+    startLoading();
     try {
-      const r = await fetch(`${api}?date=${date}&days=${days}&skiers=${skiers}`, { headers });
+      const r = await fetch(`${api}?date=${state.date}&days=${state.days}&skiers=${state.skiers}`, { headers });
       const j = await r.json();
-      if (!r.ok) throw new Error(j.error || `Erreur ${r.status}`);
+      if (!r.ok) throw new Error(j.error || `erreur ${r.status}`);
+      stopLoading();
       render(j);
-      notice("");
     } catch (err) {
-      notice(`La recherche n'a pas abouti : ${err.message}. Vérifie ta connexion et relance.`, "error");
+      stopLoading();
+      toast(`La recherche n'a pas abouti (${err.message}). Vérifie ta connexion et réessaie.`);
     } finally {
       $("go").disabled = false;
-      $("go").textContent = "Chercher";
     }
-  });
+  }
+  $("search").addEventListener("submit", (e) => { e.preventDefault(); search(); });
 
+  // ---------- affichage ----------
   function render(j) {
-    $("results").hidden = false;
-    const { days, skiers, date } = j.query;
-    const p = j.prices;
-
-    // classement des options
-    const ol = $("options");
+    const { date, days, skiers } = j.query;
     const opts = j.options || [];
-    $("bestTitle").textContent = `Le meilleur prix pour le ${frDate(date, { weekday: "long", day: "numeric", month: "long" })}${days > 1 ? ` (${days} jours)` : ""}`;
-    ol.replaceChildren(...opts.map((o, i) => {
-      const li = document.createElement("li");
-      li.className = "opt" + (i === 0 ? " top" : "");
-      const head = document.createElement("div"); head.className = "opt-head";
-      const lab = document.createElement("span"); lab.className = "opt-label"; lab.textContent = o.label;
-      const pr = document.createElement("span"); pr.className = "opt-price"; pr.textContent = euro(o.total);
-      head.append(lab, pr);
-      li.append(head);
-      const sub = document.createElement("div"); sub.className = "opt-sub";
-      sub.textContent = (days > 1 ? `${euro(o.perDay)} / jour` : "") + (o.note ? (days > 1 ? " · " : "") + o.note : "");
-      if (sub.textContent) li.append(sub);
-      const u = safeUrl(o.url);
-      if (u) {
-        const a = document.createElement("a"); a.href = u; a.target = "_blank"; a.rel = "noopener";
-        a.className = "opt-go"; a.textContent = o.kind === "join" ? "Rejoindre" : o.kind === "public" ? "Acheter" : "Y aller";
-        li.append(a);
-      }
+    const pub = opts.find((o) => o.kind === "public");
+    const best = opts[0];
+    $("results").hidden = false;
+
+    // meilleur prix
+    const period = days > 1 ? `du ${fr(date, { day: "numeric", month: "short" })} au ${fr(addDays(date, days - 1), { day: "numeric", month: "short" })}` : `le ${longDate(date)}`;
+    $("heroKicker").textContent = `Le moins cher ${period}${skiers > 1 ? ` · ${skiers} skieurs` : ""}`;
+    $("heroPrice").textContent = best ? euro(best.total) : "–";
+    $("heroLabel").textContent = best ? best.label : "Aucun prix disponible";
+    if (best && pub && best !== pub) {
+      const save = pub.total - best.total;
+      $("heroSaving").textContent = `${euro(save)} de moins que le prix public (−${Math.round((save / pub.total) * 100)} %)${skiers > 1 ? `, soit ${euro(save * skiers)} pour vous ${skiers}` : ""}`;
+      $("heroSaving").hidden = false;
+    } else {
+      $("heroSaving").hidden = true;
+    }
+    $("heroNote").textContent = [days > 1 ? `${euro(best?.perDay)} par jour et par personne.` : "", best?.note || ""].filter(Boolean).join(" ");
+    const go = $("heroGo");
+    const u = safeUrl(best?.url);
+    go.hidden = !u;
+    if (u) {
+      go.href = u;
+      go.textContent = best.kind === "join" ? "Rejoindre ce groupe" : best.kind === "holiski" ? "Aller sur Holiski" : best.kind === "public" ? "Acheter sur l'e-shop" : "Créer mon groupe sur Ouik";
+    }
+
+    // autres options
+    $("options").replaceChildren(...opts.slice(1).map((o) => {
+      const li = el("li", "opt");
+      li.append(el("span", "opt-label", o.label));
+      const side = el("div", "opt-side");
+      side.append(el("span", "opt-price", euro(o.total)));
+      if (best) side.append(el("span", "opt-delta", `+${euro(o.total - best.total)}`));
+      const ou = safeUrl(o.url);
+      if (ou) { const a = el("a", "opt-go", o.kind === "public" ? "Acheter" : o.kind === "join" ? "Rejoindre" : "Voir"); a.href = ou; a.target = "_blank"; a.rel = "noopener"; side.append(a); }
+      li.append(side);
+      if (o.note) li.append(el("span", "opt-note", o.note));
       return li;
     }));
 
-    // prix
-    if (p && p.ok) {
-      const mine = p.groupSizes.find((g) => g.persons === p.yourSize);
-      const per = mine?.perDay;
-      $("perDay").textContent = euro(per);
-      $("perDayLabel").textContent = `par personne et par jour, groupe de ${p.yourSize}`;
-      $("publicPrice").textContent = euro(p.publicDay);
-      if (per != null) {
-        const save = (p.publicDay - per) * days * skiers;
-        $("saving").textContent = `${skiers} skieur${skiers > 1 ? "s" : ""} × ${days} jour${days > 1 ? "s" : ""} : ${euro(per * days * skiers)} au lieu de ${euro(p.publicDay * days * skiers)}, soit ${euro(save)} d'économie.`;
-      } else {
-        $("saving").textContent = "Pas de prix Ouik pour ces dates (hors saison ou trop proche).";
-      }
-      const warns = [];
-      if (p.needMore) warns.push(`Ouik demande au moins 4 skieurs : il vous en manque ${p.needMore}. Rejoins un groupe ci-dessous ou trouve des partenaires.`);
-      if (skiers > 8) warns.push(`Un groupe Ouik compte 8 personnes au maximum : faites ${Math.ceil(skiers / 8)} groupes.`);
-      if (days > 5) warns.push(`Ouik va jusqu'à 5 jours : prends 2 groupes (par exemple 3 j + ${days - 3} j).`);
-      $("sizeWarn").hidden = !warns.length;
-      $("sizeWarn").textContent = warns.join(" ");
-
-      const tb = $("sizes").querySelector("tbody");
-      tb.replaceChildren(...p.groupSizes.map((g) => {
-        const tr = document.createElement("tr");
-        if (g.persons === p.yourSize) tr.className = "mine";
-        const pct = g.perDay != null ? Math.round((1 - g.perDay / p.publicDay) * 100) : null;
-        [`${g.persons} pers.`, euro(g.perDay) + " / j", pct != null ? `−${pct} %` : ""].forEach((t) => {
-          const td = document.createElement("td"); td.textContent = t; tr.appendChild(td);
-        });
-        return tr;
-      }));
-
-      const bars = $("bars");
-      const max = Math.max(...p.nearby.map((x) => x.price), 1);
-      const min = Math.min(...p.nearby.map((x) => x.price));
-      const stay = new Set(Array.from({ length: days }, (_, i) => addDays(date, i)));
-      bars.replaceChildren(...p.nearby.map((x) => {
-        const col = document.createElement("div");
-        col.className = "bar" + (stay.has(x.date) ? " sel" : "") + (x.price === min ? " best" : "");
-        col.title = `${frDate(x.date)} : ${euro(x.price)}`;
-        const v = document.createElement("span"); v.className = "v"; v.textContent = Math.round(x.price);
-        const fill = document.createElement("i"); fill.style.height = `${Math.max(8, (x.price / max) * 100)}%`;
-        const l = document.createElement("span"); l.className = "l"; l.textContent = frDate(x.date, { day: "numeric" });
-        const w = document.createElement("span"); w.className = "w"; w.textContent = frDate(x.date, { weekday: "narrow" });
-        col.append(v, fill, w, l);
-        return col;
-      }));
-      const c = p.cheapestNearby?.[0];
-      $("cheapest").textContent = c ? `Le moins cher autour de ta date : ${frDate(c.date, { weekday: "long", day: "numeric", month: "long" })}, ${euro(c.price)} par jour.` : "";
-    } else {
-      $("perDay").textContent = "–";
-      $("saving").textContent = "Les prix Ouik ne répondent pas pour le moment. Ouvre Ouik directement avec le bouton ci-dessous.";
-      $("sizes").querySelector("tbody").replaceChildren();
-      $("bars").replaceChildren();
-      $("cheapest").textContent = "";
-    }
-
-    // liens
-    const box = $("links");
-    const tpl = $("linkTpl");
+    // groupes à rejoindre
     const links = j.links || [];
-    $("linkCount").textContent = links.length ? `${links.length}` : "";
+    $("linkCount").textContent = links.length;
+    const box = $("links");
     if (!links.length) {
-      const p0 = document.createElement("p");
-      p0.className = "empty";
-      p0.textContent = "Aucun groupe trouvé pour ces dates pour l'instant. Relance la recherche dans quelques jours, regarde le groupe Facebook, ou crée ton groupe sur Ouik.";
-      box.replaceChildren(p0);
+      const e = el("div", "empty");
+      e.append(el("p", "", "Aucun groupe ouvert trouvé pour ces dates pour l'instant. Les groupes apparaissent souvent quelques jours avant : relance la recherche plus tard, ou lance le tien."));
+      const row = el("div", "row");
+      const a1 = el("a", "", "Créer mon groupe sur Ouik"); a1.href = "https://www.ouik-serrechevalier.ski/organize"; a1.target = "_blank"; a1.rel = "noopener";
+      const a2 = el("a", "", "Voir Ouikalendar"); a2.href = "https://www.ouikalendar.fr/"; a2.target = "_blank"; a2.rel = "noopener";
+      const a3 = el("a", "", "Groupe Facebook"); a3.href = "https://www.facebook.com/groups/484792575772143/"; a3.target = "_blank"; a3.rel = "noopener";
+      row.append(a1, a2, a3);
+      e.append(row);
+      box.replaceChildren(e);
     } else {
+      const tpl = $("linkTpl");
       box.replaceChildren(...links.map((l) => {
         const n = tpl.content.firstElementChild.cloneNode(true);
-        const badge = n.querySelector(".badge");
-        badge.textContent = l.match === "exacte" ? "Ta date" : l.match === "proche" ? "Date proche" : l.match === "même mois" ? "Même mois" : "Date à vérifier";
-        badge.dataset.m = l.match;
+        const b = n.querySelector(".badge");
+        b.textContent = { exacte: "Ta date", proche: "Date proche", "même mois": "Même mois" }[l.match] ?? "Date à vérifier";
+        b.dataset.m = l.match;
         n.querySelector(".src").textContent = l.source;
-        n.querySelector(".when").textContent = l.dates?.length ? l.dates.slice(0, 3).map((d) => frDate(d)).join(", ") : "";
+        n.querySelector(".when").textContent = (l.dates || []).slice(0, 3).map((d) => fr(d)).join(", ");
         n.querySelector(".snippet").textContent = l.snippet;
-        const join = n.querySelector(".join"), open = n.querySelector(".open");
         const jl = safeUrl(l.ouikLink), pl = safeUrl(l.page);
+        const join = n.querySelector(".join"), open = n.querySelector(".open");
         if (jl) join.href = jl; else join.remove();
         if (pl && pl !== jl) open.href = pl; else open.remove();
         return n;
       }));
     }
 
-    const s = j.sources || {};
-    const lab = { ok: "ok", "non configuré": "pas encore branché", indisponible: "indisponible" };
-    $("sources").textContent = `Sources — Ouik : ${lab[s.ouik] ?? s.ouik} · Skipass : ${lab[s.skipass] ?? s.skipass} · Recherche web : ${lab[s.web] ?? s.web} · Ouikalendar : ${lab[s.ouikalendar] ?? s.ouikalendar}. Mis à jour à ${new Date(j.generatedAt).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}.`;
-    $("results").scrollIntoView({ behavior: "smooth", block: "start" });
+    // calendrier ±7 jours
+    const p = j.prices;
+    const bars = $("bars");
+    if (p && p.ok && p.nearby?.length) {
+      $("calendarCard").hidden = false;
+      $("calHint").textContent = `Prix Ouik par jour pour un groupe de ${p.yourSize}. Touche un jour pour relancer la recherche.`;
+      const max = Math.max(...p.nearby.map((x) => x.price));
+      const min = Math.min(...p.nearby.map((x) => x.price));
+      const stay = new Set(Array.from({ length: days }, (_, i) => addDays(date, i)));
+      bars.replaceChildren(...p.nearby.map((x) => {
+        const b = el("button", "bar" + (stay.has(x.date) ? " sel" : "") + (x.price === min ? " best" : ""));
+        b.type = "button";
+        b.setAttribute("aria-label", `${longDate(x.date)} : ${euro(x.price)}`);
+        const fill = el("i"); fill.style.height = `${Math.max(10, (x.price / max) * 100)}%`;
+        b.append(el("span", "v", Math.round(x.price)), fill, el("span", "w", fr(x.date, { weekday: "narrow" })), el("span", "d", fr(x.date, { day: "numeric" })));
+        b.addEventListener("click", () => { setDate(x.date); search(); });
+        return b;
+      }));
+      const tb = $("sizes").querySelector("tbody");
+      tb.replaceChildren(...p.groupSizes.map((g) => {
+        const tr = el("tr", g.persons === p.yourSize ? "mine" : "");
+        const pct = g.perDay != null ? Math.round((1 - g.perDay / p.publicDay) * 100) : null;
+        [`${g.persons} personnes`, `${euro(g.perDay)} / jour`, pct != null ? `−${pct} %` : ""].forEach((t) => tr.append(el("td", "", t)));
+        return tr;
+      }));
+    } else {
+      $("calendarCard").hidden = true;
+    }
+
+    // sites consultés
+    const cons = j.consulted || [];
+    $("srcCount").textContent = cons.length;
+    const okCount = cons.filter((c) => c.status === "ok" || String(c.status).startsWith("ok")).length;
+    $("srcSummary").textContent = `${cons.length} sources interrogées à ${new Date(j.generatedAt).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}, dont ${okCount} ont répondu.`;
+    const groups = [...new Set(cons.map((c) => c.group))];
+    $("sources").replaceChildren(...groups.map((g) => {
+      const sec = el("div", "src-group");
+      sec.append(el("h3", "", g));
+      cons.filter((c) => c.group === g).forEach((c) => {
+        const row = el("div", "src");
+        const ok = c.status === "ok" || String(c.status).startsWith("ok");
+        const off = /non configuré|ignoré|hors saison/.test(c.status);
+        row.append(el("span", `ic ${ok ? "ok" : off ? "off" : "ko"}`, ok ? "✓" : off ? "–" : "!"));
+        const su = safeUrl(c.url);
+        if (su) { const a = el("a", "", c.name); a.href = su; a.target = "_blank"; a.rel = "noopener"; row.append(a); } else row.append(el("span", "", c.name));
+        const bits = [];
+        if (!ok) bits.push(c.status);
+        if (c.found != null) bits.push(c.found === 0 ? "rien trouvé" : `${c.found} résultat${c.found > 1 ? "s" : ""}`);
+        if (c.detail) bits.push(c.detail);
+        row.append(el("span", "d", bits.join(" · ")));
+        sec.append(row);
+      });
+      return sec;
+    }));
+
+    $("hero").scrollIntoView({ behavior: "smooth", block: "start" });
   }
 
   // ---------- ajout manuel d'un lien ----------
-  async function share(body) {
-    const r = await fetch(`${api}/share`, { method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify(body) });
-    const j = await r.json();
-    if (!r.ok) throw new Error(j.error || `Erreur ${r.status}`);
-    return j;
-  }
   $("addLink").addEventListener("submit", async (e) => {
     e.preventDefault();
     $("addMsg").textContent = "Ajout…";
     try {
-      const j = await share({ url: $("addUrl").value, date: $("addDate").value || undefined });
-      $("addMsg").textContent = `Lien ajouté${j.skiDate ? ` pour le ${frDate(j.skiDate, { day: "numeric", month: "long" })}` : ""}. Il apparaîtra dans tes prochaines recherches.`;
+      const r = await fetch(`${api}/share`, { method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify({ url: $("addUrl").value, date: $("addDate").value || undefined }) });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error || `erreur ${r.status}`);
+      $("addMsg").textContent = `Lien ajouté${j.skiDate ? ` pour le ${longDate(j.skiDate)}` : ""}. Il apparaîtra dans tes recherches.`;
       $("addUrl").value = "";
     } catch (err) {
       $("addMsg").textContent = `Pas ajouté : ${err.message}`;
@@ -200,8 +262,8 @@
 
   // ---------- retour d'un partage (share.html) ----------
   const qs = new URLSearchParams(location.search);
-  if (qs.get("partage") === "ok") notice("Lien Ouik enregistré. Lance une recherche pour le voir avec les autres.", "ok");
-  if (qs.get("partage") === "erreur") notice(`Le partage n'a pas été enregistré : ${qs.get("msg") || "aucun lien Ouik trouvé"}.`, "error");
+  if (qs.get("partage") === "ok") toast("Lien Ouik enregistré. Lance une recherche pour le voir.", "ok");
+  if (qs.get("partage") === "erreur") toast(`Partage non enregistré : ${qs.get("msg") || "aucun lien Ouik trouvé"}.`);
 
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
 })();
