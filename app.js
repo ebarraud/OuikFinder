@@ -357,9 +357,15 @@
         const b = n.querySelector(".badge");
         b.textContent = { exacte: "Ta date", proche: "Date proche", "même mois": "Même mois" }[l.match] ?? "Date à vérifier";
         b.dataset.m = l.match;
-        n.querySelector(".src").textContent = l.source;
+        n.querySelector(".from").textContent = l.source;
         n.querySelector(".when").textContent = (l.dates || []).slice(0, 3).map((d) => fr(d)).join(", ");
-        n.querySelector(".snippet").textContent = l.snippet;
+        // fiche Ouikalendar : « Capitaine X · N places libres · prix » au lieu du texte brut
+        const cap = l.snippet.match(/Capitaine\s+(.+?)\s+Places/i)?.[1];
+        const nb = l.snippet.match(/(\d+)\s*places? disponibles?/i)?.[1];
+        const pr = l.snippet.match(/Prix\s*€?\s*(\d+(?:[.,]\d+)?)/i)?.[1];
+        n.querySelector(".snippet").textContent = cap
+          ? [`Groupe de ${cap}`, nb ? `${nb} place${+nb > 1 ? "s" : ""} libre${+nb > 1 ? "s" : ""} (${8 - +nb} inscrit${8 - +nb > 1 ? "s" : ""})` : null, pr ? `${pr.replace(".", ",")} € affiché` : null].filter(Boolean).join(" · ")
+          : l.snippet;
         const jl = safeUrl(l.ouikLink), pl = safeUrl(l.page);
         const join = n.querySelector(".join"), open = n.querySelector(".open");
         if (jl) join.href = jl; else join.remove();
