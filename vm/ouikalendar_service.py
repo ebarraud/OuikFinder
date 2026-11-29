@@ -188,12 +188,25 @@ def search(day: date, days: int) -> tuple:
         todo = [d for d in stay if not (_cache.get(d) and time.time() - _cache[d][0] < CACHE_SECONDS)]
         for y, m in sorted({(d.year, d.month) for d in todo}):
             want = {d for d in todo if (d.year, d.month) == (y, m)}
+            j0, l0 = stats["jour"], stats["lus"]
             found = read_month(y, m, want, stats)
+            complete = stats["lus"] - l0 >= stats["jour"] - j0
+            if not complete:
+                # des fiches n'ont pas pu être lues (site lent) : une seconde tentative
+                stats["erreurs"].append("2e essai")
+                j0, l0 = stats["jour"], stats["lus"]
+                found = read_month(y, m, want, stats)
+                complete = stats["lus"] - l0 >= stats["jour"] - j0
             for d in want:
-                _cache[d] = (time.time(), [g for g in found if g["date"] == d.isoformat()])
+                g = [g for g in found if g["date"] == d.isoformat()]
+                if complete:  # on ne garde en mémoire qu'une lecture complète
+                    _cache[d] = (time.time(), g)
+                else:
+                    _cache.pop(d, None)
+                    items.extend({**x, "permalink": SITE, "dates": [x["date"]]} for x in g)
             cached = False
         for d in stay:
-            for g in _cache[d][1]:
+            for g in (_cache[d][1] if d in _cache else []):
                 items.append({**g, "permalink": SITE, "dates": [g["date"]]})
     status = "ok (cache)" if cached else (f"ok v9 : {stats['vus']} groupe(s) dans le mois, {stats['jour']} sur tes jours, {stats['lus']} fiche(s) lue(s), {stats['liens']} lien(s)"
                                                    + (f" – problèmes : {'; '.join(stats['erreurs'][:3])}" if stats["erreurs"] else ""))
