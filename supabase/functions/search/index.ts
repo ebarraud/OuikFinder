@@ -145,6 +145,8 @@ type Item = {
   postedAt?: string | null;
 };
 
+type Consulted = { group: string; name: string; url: string; status: string; found?: number; detail?: string };
+
 /** Découpe une page en passages autour de chaque mention de Ouik. */
 function extractItems(source: string, page: string, html: string, target: string, days: number): Item[] {
   const items: Item[] = [];
@@ -262,28 +264,35 @@ function priceIn(text: string): number | null {
 }
 
 // ---------- 2. Forums publics ----------
-async function skipassForum(date: string, days: number): Promise<Item[]> {
+async function skipassForum(date: string, days: number): Promise<{ items: Item[]; pages: Consulted[] }> {
   const listUrl = "https://www.skipass.com/forum-station/serre-chevalier/forum.html";
   const html = await get(listUrl);
   const topics = [...html.matchAll(/<a[^>]+href="([^"]+sujet-\d+\.html)"[^>]*>([\s\S]*?)<\/a>/gi)]
     .map((m) => ({ url: new URL(m[1], listUrl).href, title: stripHtml(m[2]).trim() }))
     .filter((t) => /ouik|ou!k|forfait|group|grouper|tribu/i.test(t.title));
   const uniq = [...new Map(topics.map((t) => [t.url, t])).values()].slice(0, 6);
+  const consulted: Consulted[] = [{ group: "Forums", name: "Skipass – forum Serre Chevalier (liste des sujets)", url: listUrl, status: "ok", detail: `${uniq.length} sujet(s) sur les forfaits` }];
   const pages = await Promise.allSettled(uniq.map(async (t) => {
     const page = await get(t.url);
     // dernier message du sujet avant la saison 2026-2027 : ancienne saison, on l'ignore
     const stamps = [...stripHtml(page).matchAll(/\b\d{1,2}(?:er)? (?:janvier|février|mars|avril|mai|juin|juillet|août|septembre|octobre|novembre|décembre) (20\d\d)\b/gi)]
       .map((m) => +m[1])
       .concat([...page.matchAll(/\b\d{1,2}\/\d{1,2}\/(20\d\d)\b/g)].map((m) => +m[1]));
-    if (stamps.length && Math.max(...stamps) < 2026) return [] as Item[];
-    return extractItems("Skipass", t.url, page, date, days);
+    if (stamps.length && Math.max(...stamps) < 2026) {
+      consulted.push({ group: "Forums", name: `Skipass – ${t.title}`, url: t.url, status: "ignoré", detail: "sujet d'une saison passée" });
+      return [] as Item[];
+    }
+    const items = extractItems("Skipass", t.url, page, date, days);
+    consulted.push({ group: "Forums", name: `Skipass – ${t.title}`, url: t.url, status: "ok", found: items.length });
+    return items;
   }));
-  return pages.flatMap((p) => (p.status === "fulfilled" ? p.value : []));
+  return { items: pages.flatMap((p) => (p.status === "fulfilled" ? p.value : [])), pages: consulted };
 }
 
-async function braveSearch(date: string, days: number): Promise<Item[]> {
+async function braveSearch(date: string, days: number): Promise<{ items: Item[]; pages: Consulted[] }> {
   const key = Deno.env.get("BRAVE_API_KEY");
-  if (!key) return [];
+  if (!key) return { items: [], pages: [] };
+  const consulted: Consulted[] = [];
   const mois = ["", "janvier", "février", "mars", "avril", "", "", "", "", "", "", "", "décembre"][+date.slice(5, 7)];
   const queries = [
     `"ouik-serrechevalier.ski/group"`,
@@ -297,6 +306,7 @@ async function braveSearch(date: string, days: number): Promise<Item[]> {
         headers: { "X-Subscription-Token": key, Accept: "application/json" },
       });
       const j = await r.json();
+      consulted.push({ group: "Recherche web", name: `Brave Search : ${q}`, url: `https://search.brave.com/search?q=${encodeURIComponent(q)}`, status: r.ok ? "ok" : `erreur ${r.status}`, found: (j?.web?.results ?? []).length, detail: "résultats web" });
       for (const res of j?.web?.results ?? []) {
         if (/facebook\.com|ouik-serrechevalier\.ski\/(home|organize)?$/i.test(res.url)) continue;
         urls.add(res.url);
@@ -305,9 +315,19 @@ async function braveSearch(date: string, days: number): Promise<Item[]> {
   }
   const list = [...urls].slice(0, 8);
   const pages = await Promise.allSettled(
-    list.map(async (u) => extractItems(new URL(u).hostname.replace(/^www\./, ""), u, await get(u, 10000), date, days)),
+    list.map(async (u) => {
+      const host = new URL(u).hostname.replace(/^www\./, "");
+      try {
+        const items = extractItems(host, u, await get(u, 10000), date, days);
+        consulted.push({ group: "Pages trouvées sur le web", name: host, url: u, status: "ok", found: items.length });
+        return items;
+      } catch (e) {
+        consulted.push({ group: "Pages trouvées sur le web", name: host, url: u, status: "inaccessible" });
+        return [] as Item[];
+      }
+    }),
   );
-  return pages.flatMap((p) => (p.status === "fulfilled" ? p.value : []));
+  return { items: pages.flatMap((p) => (p.status === "fulfilled" ? p.value : [])), pages: consulted };
 }
 
 // ---------- 3. Ouikalendar, lu par la VM du bureau ----------
@@ -397,7 +417,9 @@ Deno.serve(async (req) => {
       ]);
       const val = <T>(p: PromiseSettledResult<T>, d: T) => (p.status === "fulfilled" ? p.value : d);
       const okRes = val(okal, { status: "erreur", items: [] as Item[] });
-      const all = [...val(share, []), ...okRes.items, ...val(skipass, []), ...val(web, [])];
+      const skp = val(skipass, { items: [] as Item[], pages: [] as Consulted[] });
+      const wb = val(web, { items: [] as Item[], pages: [] as Consulted[] });
+      const all = [...val(share, []), ...okRes.items, ...skp.items, ...wb.items];
       const dedup = [...new Map(all.map((it) => [(it.ouikLink ?? it.page) + "|" + it.snippet.slice(0, 60), it])).values()]
         .filter((it) => it.match !== "autre")
         .filter((it) => it.match !== "inconnue" || it.ouikLink || it.source === "Ouikalendar")
@@ -437,9 +459,27 @@ Deno.serve(async (req) => {
       }
       options.sort((a, b) => a.total - b.total);
 
+      // ----- tout ce qui a été consulté pour cette recherche -----
+      const nShared = val(share, []).length;
+      const consulted: Consulted[] = [
+        { group: "Prix", name: "Ouik – calendrier des prix (groupes de 4 à 8)", url: `${OUIK}/organize`,
+          status: p?.ok ? "ok" : "indisponible", detail: p?.ok ? "prix en direct pour ta date et ±7 jours" : (p?.error ?? undefined) },
+        { group: "Prix", name: "Holiski – grille des prix par jour (relevée le 29/11/2026)", url: "https://www.holiskiserrechevalier.com/",
+          status: hol.every((x) => x != null) ? "ok" : "hors saison" },
+        { group: "Prix", name: "Serre Chevalier – prix public (e-shop officiel)", url: "https://www.serrechevalier-pass.com/",
+          status: "ok", detail: `${pub} € la journée adulte` },
+        { group: "Groupes à rejoindre", name: "Ouikalendar (lu par ta VM)", url: "https://www.ouikalendar.fr/",
+          status: okRes.status, found: okRes.items.length },
+        { group: "Groupes à rejoindre", name: "Liens ajoutés ou partagés depuis ton téléphone", url: "https://ebarraud.github.io/OuikFinder/",
+          status: "ok", found: nShared },
+        ...skp.pages,
+        ...(Deno.env.get("BRAVE_API_KEY") ? wb.pages : [{ group: "Recherche web", name: "Brave Search", url: "https://brave.com/search/api/", status: "non configuré" }]),
+      ];
+
       return json({
         query: { date, days, skiers },
         options,
+        consulted,
         prices: val(prices, null),
         links: dedup.slice(0, 40),
         sources: {
