@@ -204,7 +204,7 @@ def register(url: str):
 
 def start_tunnel():
     proc = subprocess.Popen(
-        [CLOUDFLARED, "tunnel", "--no-autoupdate", "--url", f"http://localhost:{PORT}"],
+        [CLOUDFLARED, "tunnel", "--no-autoupdate", "--protocol", "http2", "--url", f"http://localhost:{PORT}"],
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1,
     )
     for line in proc.stdout:
