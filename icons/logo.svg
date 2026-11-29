@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0b3a5b"/><stop offset=".6" stop-color="#136b8a"/><stop offset="1" stop-color="#15805a"/>
+    </linearGradient>
+    <linearGradient id="claw" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ff8f6e"/><stop offset="1" stop-color="#e0443a"/>
+    </linearGradient>
+    <radialGradient id="gold" cx=".38" cy=".32" r=".75">
+      <stop offset="0" stop-color="#ffe680"/><stop offset=".6" stop-color="#f6c33b"/><stop offset="1" stop-color="#d99a12"/>
+    </radialGradient>
+    <clipPath id="r"><rect width="512" height="512" rx="112"/></clipPath>
+  </defs>
+  <g clip-path="url(#r)">
+    <rect width="512" height="512" fill="url(#bg)"/>
+    <!-- massif enneigé -->
+    <path d="M-20 520 L110 270 L168 340 L236 226 L350 400 L412 336 L540 520 Z" fill="#e9f4fb"/>
+    <path d="M110 270 L138 310 L124 318 L108 304 L92 318 Z M236 226 L274 286 L252 280 L236 296 L220 280 L200 288 Z" fill="#ffffff"/>
+    <path d="M-20 520 L110 270 L96 346 L52 430 Z M236 226 L222 320 L190 392 L168 340 Z" fill="#c7dff0"/>
+    <!-- la pince qui serre une pièce -->
+    <g transform="rotate(-22 340 390)">
+      <rect x="300" y="420" width="80" height="150" rx="32" fill="url(#claw)"/>
+      <ellipse cx="340" cy="384" rx="92" ry="80" fill="url(#claw)"/>
+      <!-- doigt fixe (gauche), gros -->
+      <path d="M254 380 C 222 290 240 196 300 140 C 304 150 306 160 304 170 C 288 214 292 268 330 312 Z" fill="url(#claw)"/>
+      <!-- doigt mobile (droite) -->
+      <path d="M426 372 C 450 290 430 214 380 158 C 376 168 374 178 376 188 C 392 230 388 270 356 312 Z" fill="url(#claw)"/>
+      <path d="M318 318 Q 340 334 362 316" fill="none" stroke="#b8322a" stroke-width="6" stroke-linecap="round"/>
+      <ellipse cx="300" cy="372" rx="20" ry="11" fill="#ffc2ae" opacity=".7"/>
+      <!-- la pièce, coincée entre les deux pointes -->
+      <g>
+        <circle cx="340" cy="190" r="46" fill="url(#gold)" stroke="#b97f08" stroke-width="5"/>
+        <circle cx="340" cy="190" r="35" fill="none" stroke="#e0a51a" stroke-width="3"/>
+        <text x="340" y="210" transform="rotate(22 340 190)" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-weight="700" font-size="54" fill="#9a6400">€</text>
+      </g>
+    </g>
+  </g>
+</svg>
