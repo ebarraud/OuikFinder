@@ -197,7 +197,8 @@ async function ouikPrices(date: string, days: number, skiers: number) {
   const tomorrow = addDays(new Date().toISOString().slice(0, 10), 1);
   const from = addDays(date, -7) < tomorrow ? tomorrow : addDays(date, -7);
   const sizes = [4, 5, 6, 7, 8];
-  const cals = await Promise.all(sizes.map((n) => ouikCalendar(from, n).catch(() => [] as DayPrice[])));
+  const errors: string[] = [];
+  const cals = await Promise.all(sizes.map((n) => ouikCalendar(from, n).catch((e) => { errors.push(String(e?.message ?? e)); return [] as DayPrice[]; })));
   const byDate = (cal: DayPrice[], d: string) => cal.find((x) => x.date === d) ?? null;
   const stayDates = Array.from({ length: days }, (_, i) => addDays(date, i));
 
@@ -216,6 +217,7 @@ async function ouikPrices(date: string, days: number, skiers: number) {
   const pub = cal[0]?.public ?? 68;
   return {
     ok: cals.some((c) => c.length),
+    error: errors[0] ?? null,
     publicDay: pub,
     yourSize,
     needMore: skiers < 4 ? 4 - skiers : 0,
