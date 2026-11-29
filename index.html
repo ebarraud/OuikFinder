@@ -3,23 +3,23 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>OuikFinder – le forfait Serre Che le moins cher</title>
+  <title>SerreCheap – ton forfait Serre Che au meilleur prix</title>
   <meta name="description" content="Pour un jour donné, compare Ouik, Holiski, les groupes à rejoindre et le prix public à Serre Chevalier.">
   <meta name="theme-color" content="#0b3a5b">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon-192.png">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-title" content="OuikFinder">
+  <meta name="apple-mobile-web-app-title" content="SerreCheap">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <link rel="stylesheet" href="style.css?v=7">
+  <link rel="stylesheet" href="style.css?v=8">
 </head>
 <body>
   <header class="top">
     <img src="icons/icon-192.png" alt="" width="34" height="34">
     <div>
-      <h1>OuikFinder</h1>
-      <p>Le forfait Serre Che le moins cher, jour par jour</p>
+      <h1>SerreCheap</h1>
+      <p>Ton forfait Serre Che au meilleur prix</p>
     </div>
   </header>
 
@@ -78,8 +78,14 @@
         <a class="cta light" id="heroGo" target="_blank" rel="noopener">Y aller</a>
       </article>
 
-      <article class="card">
-        <h2>Les autres options</h2>
+      <article class="card actions-card" id="actionsCard">
+        <h2>Pour payer encore moins</h2>
+        <p class="hint">Ces prix ne sont pas encore disponibles : il faut monter ou compléter un groupe.</p>
+        <ol class="options" id="actions"></ol>
+      </article>
+
+      <article class="card" id="othersCard">
+        <h2>Autres options disponibles tout de suite</h2>
         <ol class="options" id="options"></ol>
         <p class="hint">Prix par personne pour toute la durée choisie.</p>
       </article>
@@ -111,7 +117,7 @@
     <!-- ======= AJOUT DE LIEN ======= -->
     <details class="card fold">
       <summary><h2>Tu as un lien de groupe Ouik ?</h2></summary>
-      <p class="hint">Colle-le ici (ou, sur Android, « Partager » → OuikFinder depuis Facebook). Il apparaîtra dans les recherches à sa date.</p>
+      <p class="hint">Colle-le ici (ou, sur Android, « Partager » → SerreCheap depuis Facebook). Il apparaîtra dans les recherches à sa date.</p>
       <form id="addLink" class="add">
         <input type="url" id="addUrl" placeholder="https://www.ouik-serrechevalier.ski/group/…" required>
         <input type="date" id="addDate" min="2026-12-05" max="2027-04-18" aria-label="Date du groupe">
@@ -131,7 +137,7 @@
     </nav>
   </main>
 
-  <footer>Prix lus en direct au moment de ta recherche. OuikFinder n'est lié ni à Ouik, ni à Holiski, ni à Serre Chevalier.</footer>
+  <footer>Prix lus en direct au moment de ta recherche. SerreCheap n'est lié ni à Ouik, ni à Holiski, ni à Serre Chevalier.</footer>
 
   <template id="linkTpl">
     <div class="link">
@@ -142,6 +148,6 @@
   </template>
 
   <script src="config.js"></script>
-  <script src="app.js?v=7"></script>
+  <script src="app.js?v=8"></script>
 </body>
 </html>
