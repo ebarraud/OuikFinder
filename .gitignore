@@ -4,3 +4,6 @@ vm/cloudflared.exe
 __pycache__/
 *.pyc
 vm/service.log
+vm/facebook-profile/
+vm/facebook.pause
+vm/*.heartbeat
