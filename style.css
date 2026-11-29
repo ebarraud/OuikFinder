@@ -75,3 +75,15 @@ input, select { width: 100%; padding: 11px 12px; border: 1px solid var(--line); 
 .quick { display: flex; flex-wrap: wrap; gap: 8px; }
 .quick a { padding: 9px 12px; border-radius: 10px; background: var(--bg); color: var(--ink); text-decoration: none; font-size: .88rem; border: 1px solid var(--line); }
 footer { max-width: 640px; margin: 0 auto; padding: 0 16px calc(env(safe-area-inset-bottom) + 20px); font-size: .72rem; color: var(--muted); }
+
+.best-card { border-color: var(--good); }
+.options { list-style: none; margin: 0 0 8px; padding: 0; display: grid; gap: 8px; }
+.opt { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; display: grid; gap: 4px; }
+.opt.top { border-color: var(--good); background: rgba(29,138,91,.07); }
+.opt-head { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; }
+.opt-label { font-weight: 600; font-size: .92rem; }
+.opt-price { font-weight: 700; font-size: 1.1rem; white-space: nowrap; }
+.opt.top .opt-price { color: var(--good); font-size: 1.3rem; }
+.opt-sub { font-size: .78rem; color: var(--muted); }
+.opt-go { justify-self: start; font-size: .85rem; padding: 6px 12px; border-radius: 10px; text-decoration: none; background: var(--accent); color: #fff; font-weight: 600; }
+.opt.top .opt-go { background: var(--good); }
