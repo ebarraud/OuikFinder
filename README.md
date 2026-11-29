@@ -36,6 +36,7 @@ Appli web installable (PWA) qui trouve **le forfait de ski le moins cher à Serr
 | Holiski | Grille adulte 18-64 ans relevée le 29/11/2026 (codée dans le relais) **+ 29 € d'abonnement** si la case n'est pas cochée (23 € avec un parrain, non pris en compte). |
 | Ouik | Prix par personne selon la taille du groupe (4 à 8), en direct depuis l'API Ouik. Au-delà de 5 jours, le prix est extrapolé (Ouik vend jusqu'à 5 jours). |
 | Groupe existant | Un groupe Ouik compte **8 places** : inscrits = 8 − places libres. Ton prix = prix Ouik pour (inscrits + tes skieurs), au minimum 4. |
+| Plus de 8 skieurs | Le classement compare le prix public et Holiski pour l'ensemble des skieurs. Les prix Ouik par taille restent consultables à titre indicatif. |
 | Prix final | Sur Ouik, tout le monde paie **le prix final** du groupe : rejoindre tôt ne coûte rien de plus si le groupe grossit. |
 | Moins de 4 | Ouik demande au moins 4 personnes : un groupe qui n'atteint pas 4 même avec toi n'est **pas** « disponible tout de suite », il apparaît dans « Pour payer encore moins ». |
 | Échéance | Commander sur Ouik au plus tard **la veille avant 22h59**. |

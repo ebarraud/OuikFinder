@@ -47,11 +47,12 @@ Fichiers dans `web/` (aucune compilation, JavaScript natif).
 
 1. Deux appels lancés en même temps :
    - `GET {api}?date&days&skiers&vm=0` : prix + forums + web, **sans** Ouikalendar (3 à 5 s) → affichage immédiat ;
-   - `GET {api}/vm?date&days` : Ouikalendar seul (15 à 60 s) → à l'arrivée, ses `links` et `options` sont fusionnés dans le résultat et tout est réaffiché ; la ligne Ouikalendar de « Sites consultés » prend le statut renvoyé par la VM.
+   - `GET {api}/vm?date&days&skiers` : Ouikalendar seul (15 à 60 s) → à l'arrivée, ses `links` et `options` sont fusionnés dans le résultat et tout est réaffiché ; la ligne Ouikalendar de « Sites consultés » prend le statut renvoyé par la VM.
 2. `render(j)` recalcule côté appli :
    - **Holiski** : `+29 €` si la case « J'ai déjà l'abonnement Holiski » n'est pas cochée (mémorisée dans `localStorage["serrecheap"]`).
    - **Groupes existants** (`kind: "join"`, champ `places`) : `inscrits = 8 − places`, `prix = taille(min(8, max(4, inscrits + skieurs)))`, `complet = taille(8)`, où `taille(n)` est le total par personne Ouik pour n personnes (`j.prices.groupSizes`, extrapolé si plus de 5 jours).
-   - **Disponible tout de suite** : `public`, `holiski`, `ouik` si skieurs ≥ 4, `join` si assez de places **et** inscrits + skieurs ≥ 4. Le moins cher devient la carte vedette.
+   - **Disponible tout de suite** : `public`, `holiski`, `ouik` pour 4 à 8 skieurs, `join` si assez de places **et** inscrits + skieurs ≥ 4. Le moins cher devient la carte vedette.
+   - **À partir de 9 skieurs** : le classement retient uniquement le prix public et Holiski. Le calendrier et les tarifs Ouik par taille restent affichés.
    - **Pour payer encore moins** :
      1. groupes `join` (assez de places) dont le prix complet est sous la vedette : seuil `need` = plus petite taille dont le prix est sous la vedette, skieurs manquants, jauge 8 cases, boutons « Rejoindre » et « Surveiller » ;
      2. options non disponibles moins chères que la vedette (`ouik` à créer, `ouik8`).
@@ -76,7 +77,7 @@ Toutes les routes demandent les en-têtes `Authorization: Bearer <anonKey>` et `
 | Route | Entrée | Sortie |
 |---|---|---|
 | `GET /search` | `date=AAAA-MM-JJ`, `days` (1-6), `skiers` (1-20), `vm=0` (optionnel : ne pas attendre Ouikalendar) | `{query, options, consulted, prices, links, sources, generatedAt}` |
-| `GET /search/vm` | `date`, `days` | `{status, links, options}` (Ouikalendar seul) |
+| `GET /search/vm` | `date`, `days`, `skiers` (facultatif) | `{status, links, options}` (Ouikalendar seul) |
 | `POST /search/share` | `{url ou text, date?, note?}` | `{ok, link, skiDate}` ; enregistre dans `shared_links` (date trouvée dans le texte si absente) |
 | `POST /search/watch` | `{sub, date, days, skiers, holiskiPass, ouikLink, captain}` | `{ok, id, pushed}` ; crée/réactive la surveillance (unique par navigateur + groupe) et envoie « Surveillance activée » |
 | `POST /search/unwatch` | `{endpoint, ouikLink}` | `{ok}` ; `active = false` |
@@ -86,7 +87,7 @@ Toutes les routes demandent les en-têtes `Authorization: Bearer <anonKey>` et `
 
 - `options[]` : façons d'acheter, prix **par personne pour tout le séjour** :
   `{kind, label, total, perDay, url, note}` avec `kind` =
-  `public` (prix public), `holiski` (sans l'abonnement : l'appli l'ajoute), `ouik` (créer ton groupe à max(4, skieurs)), `ouik8` (groupe complet à 8), `join` (groupe existant : champs en plus `places`, `captain`, `listed` = prix affiché sur Ouikalendar).
+  `public` (prix public), `holiski` (sans l'abonnement : l'appli l'ajoute), `ouik` (créer ton groupe à max(4, skieurs)), `ouik8` (groupe complet à 8), `join` (groupe existant : champs en plus `places`, `captain`, `listed` = prix affiché sur Ouikalendar). À partir de 9 skieurs, les deux routes conservent les liens à titre informatif et excluent les options Ouik du classement.
   Un `join` n'est créé que si le groupe a un lien Ouik, tombe exactement sur la date, n'est pas « complet » et a un prix lisible.
 - `prices` : `{ok, error, publicDay, yourSize, needMore, groupSizes[{persons, perDay, total}], nearby[{date, price}], cheapestNearby, organizeUrl}`.
 - `links[]` : groupes à rejoindre `{source, page, ouikLink, snippet, dates, match}` ; `match` ∈ `exacte`, `proche` (≤ 3 jours), `même mois`, `inconnue`. Filtre `isGroupOffer` : on ne garde qu'un lien de groupe Ouik, une fiche Ouikalendar, un lien partagé, ou un message qui propose/cherche vraiment un groupe (mots « places », « rejoindre », « on est 3 », « je cherche »…). Les articles qui parlent seulement de Ouik sont écartés.
