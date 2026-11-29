@@ -549,7 +549,7 @@ Deno.serve(async (req) => {
     }
     if (req.method === "POST" && path === "/unwatch") {
       const b = await req.json();
-      await db.from("watches").update({ active: false }).eq("endpoint", String(b.endpoint ?? "")).eq("ouik_link", String(b.ouikLink ?? ""));
+      await db.from("watches").update({ active: false }).eq("endpoint", String(b.endpoint ?? "")).eq("ouik_link", cleanOuik(b.ouikLink) ?? "");
       return json({ ok: true });
     }
     if (req.method === "POST" && path === "/watch-report") {
