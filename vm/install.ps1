@@ -45,6 +45,14 @@ if (-not (Test-Path $cfg)) {
 }
 Write-Host "Installation d'OuikFinder (lecteur Ouikalendar) dans $Dest" -ForegroundColor Yellow
 
+# --- 0 bis. arret de l'ancienne version (sinon ses fichiers sont verrouilles) ---
+Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
+  Where-Object { $_.CommandLine -match 'ouikalendar_service|fb_service|vm\\start\.bat|vm-facebook\\start\.bat' } |
+  ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+Get-Process cloudflared -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+Start-Sleep 2
+
 # --- 1. Python ---
 Step 1 "Python 3.12"
 Refresh-Path
