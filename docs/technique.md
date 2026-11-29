@@ -55,7 +55,8 @@ Fichiers dans `web/` (aucune compilation, JavaScript natif).
    - **Pour payer encore moins** :
      1. groupes `join` (assez de places) dont le prix complet est sous la vedette : seuil `need` = plus petite taille dont le prix est sous la vedette, skieurs manquants, jauge 8 cases, boutons « Rejoindre » et « Surveiller » ;
      2. options non disponibles moins chères que la vedette (`ouik` à créer, `ouik8`).
-3. Une nouvelle recherche invalide la précédente (`searchId`) pour qu'un résultat Ouikalendar en retard ne s'affiche pas sur la mauvaise date.
+3. Pendant la lecture Ouikalendar : barre jaune fixe sous l'en-tête (« Recherche des groupes Ouik… N s », barre de progression), étiquette « Meilleur prix provisoire » sur la carte du haut, lignes grisées animées dans « Pour payer encore moins » et « Groupes à rejoindre ». À l'arrivée : barre verte « N groupe(s) trouvé(s) » avec bouton « Voir ↓ » (ou grise « aucun groupe », orange en cas d'erreur, masquées après quelques secondes), étiquette « Meilleur prix confirmé », bandeau « Nouveau : groupe de X, −Y € » et effet visuel si un groupe fait baisser le meilleur prix, groupes nouveaux surlignés quelques secondes.
+4. Une nouvelle recherche invalide la précédente (`searchId`) pour qu'un résultat Ouikalendar en retard ne s'affiche pas sur la mauvaise date.
 
 ### Surveillance côté appli
 - « Surveiller » : demande la permission de notification, abonne le navigateur (`pushManager.subscribe` avec `vapidPublic`), puis `POST {api}/watch`. Les groupes surveillés sont gardés dans `localStorage["serrecheap-watch"]` et affichés dans la carte « Groupes surveillés » (boutons Ouvrir / Arrêter → `POST {api}/unwatch`).
@@ -258,4 +259,5 @@ Journaux : `C:\OuikFinder\vm\service.log` (VM) ; Supabase → Edge Functions →
 | 29/11/2026 | appli | Nouveau nom **SerreCheap**, nouvelle interface, « Disponible tout de suite » / « Pour payer encore moins », sites consultés. |
 | 29/11/2026 | lecteur v7-v9b | Lecture des vrais boutons de groupe, lien Ouik récupéré au clic, prix « €35,40 », seulement les jours demandés, seconde tentative, pas de cache si lecture incomplète, diagnostic dans le statut. |
 | 29/11/2026 | appli | Ouikalendar chargé à part (résultats en 3-5 s). |
+| 29/11/2026 | appli | Groupes Ouik plus visibles : prix provisoire/confirmé, barre de suivi fixe, emplacements en attente, mise en avant des groupes trouvés. |
 | 29/11/2026 | lecteur v10 | Prix d'un groupe selon son remplissage, seuil face à Holiski / prix public, abonnement Holiski, groupes de moins de 4 traités à part, surveillance avec notifications (relecture toutes les 2 h, rappel la veille). |
