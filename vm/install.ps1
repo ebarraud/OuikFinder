@@ -26,7 +26,7 @@ $RepoZip  = "https://github.com/ebarraud/OuikFinder/archive/refs/heads/main.zip"
 $PyUrl    = "https://www.python.org/ftp/python/3.12.8/python-3.12.8-amd64.exe"
 $Here     = Split-Path -Parent $MyInvocation.MyCommand.Path
 $TaskName = "OuikFinder"
-$Version  = "v9b - 29/11/2026 15h40 - 2e essai si fiche non lue, pas de cache si incomplet"
+$Version  = "v10 - 29/11/2026 16h00 - surveillance des groupes (notifications)"
 
 function Step($n, $msg) { Write-Host ""; Write-Host "[$n/8] $msg" -ForegroundColor Cyan }
 function Ok($msg)       { Write-Host "  OK  $msg" -ForegroundColor Green }

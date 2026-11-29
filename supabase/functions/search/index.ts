@@ -2,10 +2,13 @@
 // Ne tourne que quand la PWA appelle /search : aucune tâche de fond.
 //
 // GET  /search?date=AAAA-MM-JJ&days=N&skiers=N  → prix Ouik + liens trouvés
-// POST /search/share     {url, date?, note?}     → enregistre un lien partagé depuis Facebook
+// POST /search/share     {url, date?, note?}     → enregistre un lien partagé
+// POST /search/watch | /search/unwatch           → surveiller un groupe (notifications)
+// POST /search/watch-report {key, date, items}   → la VM envoie la lecture des dates surveillées depuis Facebook
 // Ouikalendar : la VM du bureau prend les demandes dans la table vm_jobs (fonctions vm_take_job / vm_finish_job)
 
 import { createClient } from "npm:@supabase/supabase-js@2";
+import webpush from "npm:web-push@3.6.7";
 
 const OUIK = "https://www.ouik-serrechevalier.ski";
 const UA = "OuikFinder/1.0 (usage perso, recherche ponctuelle)";
@@ -406,7 +409,7 @@ function isGroupOffer(it: Item) {
 
 // ---------- groupes Ouik à rejoindre → options d'achat ----------
 function joinOptions(items: Item[], days: number) {
-  const out: { kind: string; label: string; total: number; perDay: number; url: string; note?: string }[] = [];
+  const out: any[] = [];
   for (const l of items) {
     if (!l.ouikLink || l.match !== "exacte" || /\bcomplet\b/i.test(l.snippet)) continue;
     const pr = priceIn(l.snippet);
@@ -414,13 +417,100 @@ function joinOptions(items: Item[], days: number) {
     const places = l.snippet.match(/(\d+)\s*places? disponibles?/i)?.[1];
     const captain = l.snippet.match(/Capitaine\s+(.+?)\s+Places/i)?.[1];
     out.push({
-      kind: "join",
+      kind: "join", places: places ? +places : null, captain: captain ?? null, listed: pr,
       label: `Rejoindre le groupe Ouik${captain ? ` de ${captain}` : ""}${places ? ` (${places} place${+places > 1 ? "s" : ""})` : ""}`,
       total: +(pr * days).toFixed(2), perDay: pr, url: l.ouikLink,
       note: `Trouvé sur ${l.source}. Le prix baisse encore si d'autres rejoignent le groupe.`,
     });
   }
   return out;
+}
+
+// ---------- surveillance de groupes + notifications ----------
+let vapidReady = false;
+async function setupPush() {
+  if (vapidReady) return;
+  const { data } = await db.from("app_config").select("key, value").in("key", ["vapid_public", "vapid_private"]);
+  const v = Object.fromEntries((data ?? []).map((r: any) => [r.key, r.value]));
+  webpush.setVapidDetails("https://ebarraud.github.io/OuikFinder/", v.vapid_public, v.vapid_private);
+  vapidReady = true;
+}
+async function push(w: any, title: string, body: string, url: string) {
+  await setupPush();
+  try {
+    await webpush.sendNotification(w.sub, JSON.stringify({ title, body, url }), { TTL: 24 * 3600, urgency: "high" });
+    return true;
+  } catch (e: any) {
+    if (e?.statusCode === 404 || e?.statusCode === 410) await db.from("watches").update({ active: false }).eq("endpoint", w.endpoint);
+    console.error("push", e?.statusCode, e?.body ?? e?.message);
+    return false;
+  }
+}
+async function sha256hex(t: string) {
+  const b = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(t));
+  return [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("");
+}
+const eur = (n: number) => n.toFixed(2).replace(".", ",") + " €";
+const frDay = (d: string) => new Date(d + "T12:00:00Z").toLocaleDateString("fr-FR", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
+
+/** Prix par personne pour le séjour selon la taille du groupe, et prix de référence (Holiski / public). */
+async function watchPrices(date: string, days: number, holiskiPass: boolean) {
+  const p = await ouikPrices(date, Math.min(days, 5), 4);
+  const k = days / Math.min(days, 5);
+  const size = (n: number) => { const g = p.groupSizes.find((x) => x.persons === n); return g?.total != null ? +(g.total * k).toFixed(2) : null; };
+  const stay = Array.from({ length: days }, (_, i) => addDays(date, i));
+  const hol = stay.map(holiskiDay);
+  const holTotal = hol.every((x) => x != null) ? hol.reduce((s, x) => s + x!, 0) + (holiskiPass ? 0 : 29) : null;
+  const pub = p.publicDay * days;
+  const ref = holTotal != null && holTotal < pub ? { total: holTotal, label: "Holiski" } : { total: pub, label: "le prix public" };
+  return { size, ref };
+}
+
+async function watchReport(date: string, items: any[]) {
+  const { data: ws } = await db.from("watches").select("*").eq("ski_date", date).eq("active", true);
+  const paris = new Date().toLocaleString("sv-SE", { timeZone: "Europe/Paris" });
+  const today = paris.slice(0, 10), hour = +paris.slice(11, 13);
+  let sent = 0;
+  for (const w of ws ?? []) {
+    const st = { ...(w.state ?? {}) };
+    const { size, ref } = await watchPrices(date, w.days, w.holiski_pass);
+    const who = w.captain ? `le groupe de ${w.captain}` : "le groupe";
+    const Who = who[0].toUpperCase() + who.slice(1);
+    const g = items.find((x) => String(x.ouikLink ?? "").split("?")[0] === w.ouik_link);
+    const msgs: [string, string][] = [];
+    if (!g) {
+      if (st.seen && !st.gone) msgs.push([`${Who} a disparu`, `Il n'est plus sur Ouikalendar (complet ou supprimé). Pour le ${frDay(date)}, ${ref.label} reste à ${eur(ref.total)}.`]);
+      st.gone = true;
+    } else {
+      st.seen = true; st.gone = false;
+      const places = +(String(g.text).match(/(\d+)\s*places? disponibles?/i)?.[1] ?? NaN);
+      const members = Number.isNaN(places) ? null : 8 - places;
+      if (!Number.isNaN(places) && places < w.skiers) {
+        if (!st.full) msgs.push([`${Who} est presque complet`, `Il ne reste que ${places} place(s), il en faut ${w.skiers}.`]);
+        st.full = true;
+      } else if (members != null) {
+        const now = size(Math.min(8, Math.max(4, members + w.skiers)));
+        if (now != null && now < ref.total && !st.cheaper) {
+          msgs.push([`${Who} passe sous ${ref.label} !`, `${members} inscrit(s) : ${eur(now)} par personne au lieu de ${eur(ref.total)}. Rejoins-le avant la veille 22h59.`]);
+          st.cheaper = true;
+        } else if (st.members != null && members > st.members && now != null && now >= ref.total) {
+          let need = null;
+          for (let n = 4; n <= 8; n++) { const v = size(n); if (v != null && v < ref.total) { need = n; break; } }
+          msgs.push([`${Who} grossit : ${members} inscrit(s)`, `${eur(now)} pour toi s'il en reste là (${ref.label} : ${eur(ref.total)}).` + (need ? ` Il passe devant à ${need} personnes.` : "")]);
+        }
+        st.members = members; st.now = now;
+      }
+    }
+    if (today === addDays(date, -1) && hour >= 18 && !st.eve) {
+      st.eve = true;
+      msgs.push(st.cheaper && !st.gone && !st.full
+        ? [`Dernier jour pour rejoindre ${who}`, `${eur(st.now ?? 0)} au lieu de ${eur(ref.total)} (${ref.label}). Commande avant 22h59.`]
+        : [`Demain : pars sur ${ref.label}`, `${Who} n'a pas assez grossi${st.now ? ` (${eur(st.now)} pour toi)` : ""} : ${ref.label} à ${eur(ref.total)} reste le moins cher.`]);
+    }
+    for (const [t, b] of msgs) if (await push(w, t, b, w.ouik_link)) sent++;
+    await db.from("watches").update({ state: st, active: today < date }).eq("id", w.id);
+  }
+  return { watches: ws?.length ?? 0, sent };
 }
 
 // ---------- routeur ----------
@@ -438,6 +528,32 @@ Deno.serve(async (req) => {
       const skiDate = /^\d{4}-\d{2}-\d{2}$/.test(body.date ?? "") ? body.date : findDates(note ?? "")[0] ?? null;
       await db.from("shared_links").upsert({ ouik_url: link, ski_date: skiDate, note }, { onConflict: "ouik_url" });
       return json({ ok: true, link, skiDate });
+    }
+
+    if (req.method === "POST" && path === "/watch") {
+      const b = await req.json();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(b.date ?? "") || !b.sub?.endpoint || !/ouik-serrechevalier\.ski\/group\//.test(String(b.ouikLink ?? ""))) return json({ error: "demande incomplète" }, 400);
+      const row = {
+        ski_date: b.date, days: Math.min(6, Math.max(1, +b.days || 1)), skiers: Math.min(8, Math.max(1, +b.skiers || 1)),
+        holiski_pass: !!b.holiskiPass, ouik_link: String(b.ouikLink).split("?")[0], captain: b.captain ? String(b.captain).slice(0, 60) : null,
+        sub: b.sub, endpoint: b.sub.endpoint, active: true, state: {},
+      };
+      const { data, error } = await db.from("watches").upsert(row, { onConflict: "endpoint,ouik_link" }).select("id").single();
+      if (error) return json({ error: error.message }, 500);
+      const { ref } = await watchPrices(row.ski_date, row.days, row.holiski_pass);
+      const ok = await push(row, "Surveillance activée", `${row.captain ? `Groupe de ${row.captain}` : "Groupe"} du ${frDay(row.ski_date)} : je te préviens s'il passe sous ${ref.label} (${eur(ref.total)}), et la veille au soir.`, row.ouik_link);
+      return json({ ok: true, id: data.id, pushed: ok });
+    }
+    if (req.method === "POST" && path === "/unwatch") {
+      const b = await req.json();
+      await db.from("watches").update({ active: false }).eq("endpoint", String(b.endpoint ?? "")).eq("ouik_link", String(b.ouikLink ?? ""));
+      return json({ ok: true });
+    }
+    if (req.method === "POST" && path === "/watch-report") {
+      const b = await req.json();
+      const { data: k } = await db.from("app_config").select("value").eq("key", "fb_key_sha256").single();
+      if (!b.key || (await sha256hex(String(b.key))) !== k?.value) return json({ error: "clé invalide" }, 403);
+      return json(await watchReport(String(b.date), Array.isArray(b.items) ? b.items : []));
     }
 
     if (req.method === "GET" && path === "/vm") {

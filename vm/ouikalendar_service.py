@@ -41,6 +41,7 @@ ANON = os.environ["OUIKFINDER_ANON_KEY"]
 KEY = os.environ["OUIKFINDER_KEY"]
 SITE = "https://www.ouikalendar.fr/"
 POLL_SECONDS = 4
+WATCH_EVERY = 2 * 3600   # relecture des groupes surveillés toutes les 2 h (de 7h à 22h)
 CACHE_SECONDS = 180
 MOIS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août",
         "septembre", "octobre", "novembre", "décembre"]
@@ -208,7 +209,7 @@ def search(day: date, days: int) -> tuple:
         for d in stay:
             for g in (_cache[d][1] if d in _cache else []):
                 items.append({**g, "permalink": SITE, "dates": [g["date"]]})
-    status = "ok (cache)" if cached else (f"ok v9 : {stats['vus']} groupe(s) dans le mois, {stats['jour']} sur tes jours, {stats['lus']} fiche(s) lue(s), {stats['liens']} lien(s)"
+    status = "ok (cache)" if cached else (f"ok v10 : {stats['vus']} groupe(s) dans le mois, {stats['jour']} sur tes jours, {stats['lus']} fiche(s) lue(s), {stats['liens']} lien(s)"
                                                    + (f" – problèmes : {'; '.join(stats['erreurs'][:3])}" if stats["erreurs"] else ""))
     return items, status
 
@@ -226,11 +227,38 @@ def rpc(name: str, payload: dict):
         return json.loads(body) if body else None
 
 
+def post_report(day: str, items: list):
+    """Envoie au relais la lecture d'une date surveillée ; c'est lui qui décide des notifications."""
+    req = urllib.request.Request(
+        f"{SUPABASE}/functions/v1/search/watch-report",
+        data=json.dumps({"key": KEY, "date": day, "items": items}).encode("utf-8"),
+        headers={"Content-Type": "application/json", "apikey": ANON, "Authorization": f"Bearer {ANON}"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=120) as r:
+        return json.loads(r.read().decode("utf-8") or "{}")
+
+
+def watch_tick():
+    for w in rpc("vm_watch_dates", {}) or []:
+        try:
+            items, status = search(date.fromisoformat(w["ski_date"]), max(1, min(6, int(w["days"]))))
+            res = post_report(w["ski_date"], items)
+            log(f"surveillance {w['ski_date']} : {len(items)} groupe(s) ({status}) → {res}")
+        except Exception as e:  # noqa: BLE001
+            log("surveillance : erreur", w, e)
+
+
 def main():
-    log("lecteur Ouikalendar v9 démarré, vérification des demandes toutes les", POLL_SECONDS, "s")
+    log("lecteur Ouikalendar v10 démarré, vérification des demandes toutes les", POLL_SECONDS, "s")
     connected = False
+    last_watch = 0.0
     while True:
         try:
+            hour = time.localtime().tm_hour
+            if 7 <= hour < 22 and time.time() - last_watch > WATCH_EVERY:
+                last_watch = time.time()
+                watch_tick()
             jobs = rpc("vm_take_job", {}) or []
             if not connected:
                 log("relais OK : connecté à Supabase")
