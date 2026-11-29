@@ -100,9 +100,15 @@ Ok "tache '$TaskName' creee (au demarrage de la VM)"
 
 # --- 8. lancement et test ---
 Step 8 "Lancement et test"
+# arrete l'ancienne version si elle tourne encore (tache, python, cloudflared)
+Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
+  Where-Object { $_.CommandLine -match 'ouikalendar_service|fb_service|vm\\start\.bat|vm-facebook\\start\.bat' } |
+  ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 Get-Process cloudflared -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+Start-Sleep 3
 $log = Join-Path $Dest "service.log"
-if (Test-Path $log) { Remove-Item $log -Force }
+if (Test-Path $log) { Remove-Item $log -Force -ErrorAction SilentlyContinue }
 Start-ScheduledTask -TaskName $TaskName
 Write-Host "  attente de l'ouverture du tunnel (jusqu'a 90 s)..."
 $okRun = $false
