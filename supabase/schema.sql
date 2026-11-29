@@ -1,0 +1,126 @@
+-- SerreCheap – schéma de la base Supabase (projet « ouik-serre-che », ref bjuiovhcxanjivjdcmkt)
+-- État au 29/11/2026. Ce fichier sert de référence et de script de reconstruction :
+-- il est idempotent (on peut le rejouer sur une base vide).
+--
+-- Règle de sécurité : toutes les tables ont RLS activé SANS politique.
+--   → le rôle « anon » (clé publique de l'appli) ne peut rien lire ni écrire directement ;
+--   → seul le relais (Edge Function « search », rôle service) y accède ;
+--   → la VM passe uniquement par les 3 fonctions SECURITY DEFINER ci-dessous,
+--     protégées par sa clé (OUIKFINDER_KEY), dont seule l'empreinte sha256 est stockée.
+
+create extension if not exists pgcrypto with schema extensions;
+
+-- Réglages et secrets côté serveur ---------------------------------------------------------
+-- clés utilisées :
+--   fb_key_sha256  empreinte sha256 (hex) de la clé de la VM (OUIKFINDER_KEY dans config.env)
+--   vm_seen        dernier passage de la VM (mis à jour à chaque vm_take_job, toutes les ~4 s)
+--   vapid_public   clé publique VAPID des notifications (la même est dans web/config.js)
+--   vapid_private  clé privée VAPID (ne JAMAIS la mettre dans le dépôt)
+create table if not exists public.app_config (
+  key        text primary key,
+  value      text not null,
+  updated_at timestamptz not null default now()
+);
+alter table public.app_config enable row level security;
+
+-- Liens Ouik partagés depuis le téléphone (menu Partager ou case « Ajouter un lien ») ------
+create table if not exists public.shared_links (
+  id         bigint generated always as identity primary key,
+  ouik_url   text not null unique,
+  ski_date   date,
+  note       text,
+  source     text not null default 'partage',
+  created_at timestamptz not null default now()
+);
+alter table public.shared_links enable row level security;
+
+-- File de demandes de lecture Ouikalendar pour la VM ----------------------------------------
+-- status : pending (déposée par le relais) → taken (prise par la VM) → done (résultat dans result)
+create table if not exists public.vm_jobs (
+  id         bigint generated always as identity primary key,
+  ski_date   date not null,
+  days       int  not null default 1,
+  status     text not null default 'pending',
+  result     jsonb,
+  created_at timestamptz not null default now(),
+  taken_at   timestamptz,
+  done_at    timestamptz
+);
+alter table public.vm_jobs enable row level security;
+
+-- Groupes surveillés (notifications push) ---------------------------------------------------
+-- sub      : abonnement push du navigateur (PushSubscription.toJSON())
+-- state    : mémoire de la surveillance {seen, gone, full, members, now, cheaper, eve}
+-- active   : passe à false après la date, si l'abonnement push n'existe plus, ou sur « Arrêter »
+create table if not exists public.watches (
+  id           bigint generated always as identity primary key,
+  ski_date     date not null,
+  days         int  not null default 1,
+  skiers       int  not null default 1,
+  holiski_pass boolean not null default false,
+  ouik_link    text not null,
+  captain      text,
+  sub          jsonb not null,
+  endpoint     text not null,
+  state        jsonb not null default '{}'::jsonb,
+  active       boolean not null default true,
+  created_at   timestamptz not null default now(),
+  unique (endpoint, ouik_link)
+);
+alter table public.watches enable row level security;
+
+-- Fonctions appelées par la VM (HTTPS sortant uniquement, clé vérifiée par empreinte) -------
+create or replace function public.vm_take_job(p_key text)
+returns table(id bigint, ski_date date, days int)
+language plpgsql security definer set search_path to 'public', 'extensions' as $$
+begin
+  if encode(extensions.digest(p_key, 'sha256'), 'hex') is distinct from
+     (select value from app_config where key = 'fb_key_sha256') then
+    raise exception 'cle invalide';
+  end if;
+  insert into app_config(key, value, updated_at) values ('vm_seen', now()::text, now())
+    on conflict (key) do update set value = excluded.value, updated_at = now();
+  delete from vm_jobs where created_at < now() - interval '1 day';
+  return query
+    update vm_jobs j set status = 'taken', taken_at = now()
+    where j.id = (select v.id from vm_jobs v where v.status = 'pending' and v.created_at > now() - interval '2 minutes'
+                  order by v.created_at limit 1 for update skip locked)
+    returning j.id, j.ski_date, j.days;
+end $$;
+
+create or replace function public.vm_finish_job(p_key text, p_id bigint, p_result jsonb)
+returns void
+language plpgsql security definer set search_path to 'public', 'extensions' as $$
+begin
+  if encode(extensions.digest(p_key, 'sha256'), 'hex') is distinct from
+     (select value from app_config where key = 'fb_key_sha256') then
+    raise exception 'cle invalide';
+  end if;
+  update vm_jobs set status = 'done', result = p_result, done_at = now() where id = p_id;
+end $$;
+
+create or replace function public.vm_watch_dates(p_key text)
+returns table(ski_date date, days int)
+language plpgsql security definer set search_path to 'public', 'extensions' as $$
+begin
+  if encode(extensions.digest(p_key, 'sha256'), 'hex') is distinct from
+     (select value from app_config where key = 'fb_key_sha256') then
+    raise exception 'cle invalide';
+  end if;
+  update watches set active = false where active and ski_date < (now() at time zone 'Europe/Paris')::date;
+  return query select w.ski_date, max(w.days)::int from watches w where w.active group by w.ski_date order by 1;
+end $$;
+
+revoke all on function public.vm_take_job(text) from public;
+revoke all on function public.vm_finish_job(text, bigint, jsonb) from public;
+revoke all on function public.vm_watch_dates(text) from public;
+grant execute on function public.vm_take_job(text) to anon;
+grant execute on function public.vm_finish_job(text, bigint, jsonb) to anon;
+grant execute on function public.vm_watch_dates(text) to anon;
+
+-- Initialisation (à faire une fois, valeurs à générer) :
+--   insert into app_config(key, value) values
+--     ('fb_key_sha256', encode(extensions.digest('<OUIKFINDER_KEY>', 'sha256'), 'hex')),
+--     ('vapid_public',  '<clé publique VAPID>'),
+--     ('vapid_private', '<clé privée VAPID>');
+--   (clés VAPID : npx web-push generate-vapid-keys)
