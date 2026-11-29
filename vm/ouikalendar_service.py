@@ -13,6 +13,7 @@ Une seule lecture par mois toutes les 10 minutes au maximum (sinon cache).
 import json
 import os
 import re
+import sys
 import threading
 import time
 import urllib.error
@@ -28,7 +29,7 @@ HERE = Path(__file__).resolve().parent
 def load_env():
     env_file = HERE / "config.env"
     if env_file.exists():
-        for line in env_file.read_text(encoding="utf-8").splitlines():
+        for line in env_file.read_text(encoding="utf-8-sig").splitlines():
             line = line.strip()
             if line and not line.startswith("#") and "=" in line:
                 k, v = line.split("=", 1)
@@ -227,11 +228,10 @@ def rpc(name: str, payload: dict):
         return json.loads(body) if body else None
 
 
-def post_report(day: str, items: list):
-    """Envoie au relais la lecture d'une date surveillée ; c'est lui qui décide des notifications."""
+def send_report(route: str, payload: dict):
     req = urllib.request.Request(
-        f"{SUPABASE}/functions/v1/search/watch-report",
-        data=json.dumps({"key": KEY, "date": day, "items": items}).encode("utf-8"),
+        f"{SUPABASE}/functions/v1/search/{route}",
+        data=json.dumps({"key": KEY, **payload}).encode("utf-8"),
         headers={"Content-Type": "application/json", "apikey": ANON, "Authorization": f"Bearer {ANON}"},
         method="POST",
     )
@@ -243,14 +243,51 @@ def watch_tick():
     for w in rpc("vm_watch_dates", {}) or []:
         try:
             items, status = search(date.fromisoformat(w["ski_date"]), max(1, min(6, int(w["days"]))))
-            res = post_report(w["ski_date"], items)
+            res = send_report("watch-report", {"date": w["ski_date"], "items": items})
             log(f"surveillance {w['ski_date']} : {len(items)} groupe(s) ({status}) → {res}")
         except Exception as e:  # noqa: BLE001
             log("surveillance : erreur", w, e)
 
 
+FB_PROFILE = HERE / "facebook-profile"
+FB_STOP_FILE = HERE / "facebook.pause"
+
+
+def facebook_worker():
+    from facebook_collector import FacebookStopped, run_collection
+
+    try:
+        scrolls = min(16, max(1, int(os.environ.get("FB_SCROLLS") or 8)))
+    except ValueError:
+        scrolls = 8
+    while True:
+        if FB_STOP_FILE.exists():
+            return
+        status, items = "erreur", []
+        try:
+            if not FB_PROFILE.is_dir():
+                raise FacebookStopped("profil séparé à ouvrir avec facebook-login.bat")
+            status, items = run_collection(FB_PROFILE, scrolls)
+            log(f"Facebook {status} : {len(items)} invitation(s) vérifiée(s)")
+        except FacebookStopped as e:
+            log("Facebook arrêté :", e)
+            FB_STOP_FILE.write_text(str(e), encoding="utf-8")
+            status = "arrêté"
+        except Exception as e:
+            log("Facebook erreur :", type(e).__name__)
+        try:
+            send_report("facebook-report", {"status": status, "items": items})
+        except Exception as e:
+            log("Rapport Facebook :", type(e).__name__)
+        if status == "arrêté":
+            return
+        time.sleep(2 * 3600)
+
+
 def main():
-    log("lecteur Ouikalendar v10 démarré, vérification des demandes toutes les", POLL_SECONDS, "s")
+    if os.environ.get("FACEBOOK_ENABLED") == "1":
+        threading.Thread(target=facebook_worker, name="facebook", daemon=True).start()
+    log("lecteur Ouikalendar v11 démarré, vérification des demandes toutes les", POLL_SECONDS, "s")
     connected = False
     last_watch = 0.0
     while True:
@@ -286,4 +323,9 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:] == ["--facebook-login"]:
+        from facebook_collector import open_login
+
+        open_login(FB_PROFILE)
+    else:
+        main()

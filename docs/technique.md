@@ -46,8 +46,8 @@ Fichiers dans `web/` (aucune compilation, JavaScript natif).
 ### Déroulé d'une recherche (`app.js`)
 
 1. Deux appels lancés en même temps :
-   - `GET {api}?date&days&skiers&vm=0` : prix + forums + web, **sans** Ouikalendar (3 à 5 s) → affichage immédiat ;
-   - `GET {api}/vm?date&days` : Ouikalendar seul (15 à 60 s) → à l'arrivée, ses `links` et `options` sont fusionnés dans le résultat et tout est réaffiché ; la ligne Ouikalendar de « Sites consultés » prend le statut renvoyé par la VM.
+   - `GET {api}?date&days&skiers&vm=0` : prix + forums + web + invitations Facebook déjà vérifiées, **sans** Ouikalendar (3 à 5 s) → affichage immédiat ;
+   - `GET {api}/vm?date&days` : Ouikalendar seul (15 à 60 s) → à l'arrivée, ses `links` et `options` sont fusionnés dans le résultat et tout est réaffiché ; la ligne Ouikalendar de « Sites consultés » prend le statut renvoyé par la VM. Une invitation identique est fusionnée par identifiant `ord_…` avec priorité aux détails Ouikalendar. Le bouton « Voir le post Facebook » reste disponible.
 2. `render(j)` recalcule côté appli :
    - **Holiski** : `+29 €` si la case « J'ai déjà l'abonnement Holiski » n'est pas cochée (mémorisée dans `localStorage["serrecheap"]`).
    - **Groupes existants** (`kind: "join"`, champ `places`) : `inscrits = 8 − places`, `prix = taille(min(8, max(4, inscrits + skieurs)))`, `complet = taille(8)`, où `taille(n)` est le total par personne Ouik pour n personnes (`j.prices.groupSizes`, extrapolé si plus de 5 jours).
@@ -80,6 +80,7 @@ Toutes les routes demandent les en-têtes `Authorization: Bearer <anonKey>` et `
 | `POST /search/share` | `{url ou text, date?, note?}` | `{ok, link, skiDate}` ; enregistre dans `shared_links` (date trouvée dans le texte si absente) |
 | `POST /search/watch` | `{sub, date, days, skiers, holiskiPass, ouikLink, captain}` | `{ok, id, pushed}` ; crée/réactive la surveillance (unique par navigateur + groupe) et envoie « Surveillance activée » |
 | `POST /search/unwatch` | `{endpoint, ouikLink}` | `{ok}` ; `active = false` |
+| `POST /search/facebook-report` | `{key, status, items}` (clé VM vérifiée par sha256) | `{ok}` ; index des invitations et état de la dernière collecte |
 | `POST /search/watch-report` | `{key, date, items}` (appelé par la VM ; `key` = clé de la VM, vérifiée par sha256) | `{watches, sent}` |
 
 ### Format de `GET /search`
@@ -90,6 +91,7 @@ Toutes les routes demandent les en-têtes `Authorization: Bearer <anonKey>` et `
   Un `join` n'est créé que si le groupe a un lien Ouik, tombe exactement sur la date, n'est pas « complet » et a un prix lisible.
 - `prices` : `{ok, error, publicDay, yourSize, needMore, groupSizes[{persons, perDay, total}], nearby[{date, price}], cheapestNearby, organizeUrl}`.
 - `links[]` : groupes à rejoindre `{source, page, ouikLink, snippet, dates, match}` ; `match` ∈ `exacte`, `proche` (≤ 3 jours), `même mois`, `inconnue`. Filtre `isGroupOffer` : on ne garde qu'un lien de groupe Ouik, une fiche Ouikalendar, un lien partagé, ou un message qui propose/cherche vraiment un groupe (mots « places », « rejoindre », « on est 3 », « je cherche »…). Les articles qui parlent seulement de Ouik sont écartés.
+- Les invitations Facebook ajoutent `facebookPage` et `places`, confirmées sur Ouik. Elles sont affichées dans « Groupes à rejoindre ». La surveillance existante s'appuie sur Ouikalendar.
 - `consulted[]` : toutes les sources interrogées `{group, name, url, status, found?, detail?}`.
 
 ### Détails
@@ -106,14 +108,16 @@ Fichiers dans `vm/`.
 | Fichier | Rôle |
 |---|---|
 | `install.bat` | Demande les droits administrateur, télécharge la **dernière** version de `install.ps1` via l'API GitHub (pas de cache), la lance. |
-| `install.ps1` | Installeur en 8 étapes, affiche sa version (`$Version`, actuelle : **v10 – 29/11/2026 16h00**). |
+| `install.ps1` | Installeur en 8 étapes, affiche sa version (`$Version`, actuelle : **v11**). |
 | `ouikalendar_service.py` | Le lecteur (boucle infinie). |
+| `facebook_collector.py` | Lecture optionnelle de Facebook et vérification des invitations sur Ouik. |
+| `facebook-login.bat` | Ouverture manuelle du profil dédié à Facebook. |
 | `start.bat` | Lancé par la tâche planifiée : relance le lecteur 30 s après un arrêt, sortie dans `service.log`. |
 | `config.env.example` | Modèle de `config.env` (`OUIKFINDER_KEY`, `OUIKFINDER_ANON_KEY`). `config.env` n'est jamais dans le dépôt. |
 
 ### Étapes de `install.ps1`
-1. Python 3.12 (installé si absent) · 2. téléchargement du dépôt (zip) vers `C:\OuikFinder\vm` + copie de `config.env` · 3. `pip install -r requirements.txt` (Playwright 1.49.1) · 4. `playwright install chromium` · 5. suppression de l'ancien tunnel cloudflared · 6. nettoyage de l'ancien module Facebook · 7. tâche planifiée « OuikFinder » au démarrage (avec le mot de passe Windows) · 8. démarrage et attente de « relais OK » dans `service.log`.
-L'installeur arrête d'abord l'ancienne version (tâche, processus Python, cloudflared). En cas d'erreur, il affiche le message et attend Entrée.
+1. Python 3.12 (installé si absent) · 2. téléchargement du dépôt (zip) vers `C:\OuikFinder\vm` + copie de `config.env` · 3. `pip install -r requirements.txt` (Playwright 1.49.1) · 4. `playwright install chromium` · 5. vérification du mode à connexion sortante · 6. affiche l'état de l'option Facebook · 7. tâche planifiée « OuikFinder » au démarrage (avec le mot de passe Windows) · 8. démarrage et attente de « relais OK » dans `service.log`.
+L'installeur arrête d'abord l'ancienne version du lecteur OuikFinder. En cas d'erreur, il affiche le message et attend Entrée.
 
 ### Fonctionnement de `ouikalendar_service.py`
 - **Boucle** : toutes les 4 s, `vm_take_job` (RPC Supabase, HTTPS sortant). Chaque appel met aussi à jour `vm_seen`.
@@ -126,6 +130,15 @@ L'installeur arrête d'abord l'ancienne version (tâche, processus Python, cloud
   6. Si des fiches n'ont pas pu être lues : **seconde tentative**. Une lecture complète est gardée en mémoire 3 min par jour ; une lecture incomplète ne l'est jamais.
 - **Statut renvoyé** (visible dans « Sites consultés ») : `ok v10 : N groupe(s) dans le mois, J sur tes jours, L fiche(s) lue(s), K lien(s)` + éventuellement `– problèmes : …` ; ou `ok (cache)`.
 - **Surveillance** : entre 7h et 22h (heure de la VM), toutes les 2 h (et au démarrage), `vm_watch_dates` → pour chaque date surveillée, lecture puis `POST /search/watch-report`.
+
+### Collecte Facebook optionnelle
+
+- Meta exige une autorisation préalable pour accéder automatiquement aux publications. [Politique Meta](https://about.fb.com/news/2021/04/how-we-combat-scraping/)
+- Le même installeur à deux fichiers accepte le `config.env` actuel. Après installation et avant d'activer la collecte, ouvrir `C:\OuikFinder\vm\facebook-login.bat` sous le même compte Windows que la tâche OuikFinder. Se connecter directement dans le navigateur ouvert, fermer ce dernier puis activer `FACEBOOK_ENABLED=1` dans le fichier d'installation `config.env`. Relancer `install.bat` pour copier la configuration et redémarrer le service. Le profil `facebook-profile` conserve la session localement.
+- Le lecteur parcourt le fil « Nouvelles publications » sur les dix derniers jours. Il ouvre les aperçus Ouik quand le lien d'invitation n'est pas visible dans le texte, vérifie la date, la durée, les places et l'heure de clôture sur Ouik, puis transmet seulement ces champs, les URL et les horodatages. Une limite de défilement est réglable avec `FB_SCROLLS` (8 par défaut, 16 au maximum). Si la borne des dix jours n'a pas été atteinte ou si des vérifications ont échoué, la collecte est marquée `partiel`.
+- Le lecteur traite un passage toutes les deux heures. Une demande de connexion, un contrôle de sécurité ou un blocage suspendent la collecte et créent `facebook.pause`. Le service Ouikalendar continue pendant cette pause. Après vérification manuelle du profil, retirer ce fichier et redémarrer le lecteur pour reprendre.
+- Le relais conserve les dernières invitations vérifiées pendant trois heures au maximum et ignore toute invitation clôturée. La recherche vérifie la date de départ, la durée exacte et la capacité demandée. Le statut Facebook figure dans « Sites consultés ». Un résultat `partiel` complète le dernier index encore frais et remplace les entrées qui ont été revérifiées.
+- Pour vérifier la couverture, comparer l'index au fil trié sur dix jours, avec des annonces directes, des aperçus et des doublons Ouikalendar. Le test exploratoire a retrouvé une invitation sur une le 29/11/2026. La stabilité de la session et la couverture du fil restent à mesurer sur plusieurs collectes.
 
 ---
 
@@ -151,7 +164,7 @@ Voir [`supabase/schema.sql`](../supabase/schema.sql) (script complet et comment�
 
 | Table | Rôle |
 |---|---|
-| `app_config` | Réglages : `fb_key_sha256` (empreinte de la clé VM), `vm_seen`, `vapid_public`, `vapid_private`. |
+| `app_config` | Réglages : `fb_key_sha256` (empreinte de la clé VM), `vm_seen`, `vapid_public`, `vapid_private`, `facebook_status`, `facebook_snapshot`. |
 | `shared_links` | Liens Ouik partagés depuis le téléphone. |
 | `vm_jobs` | File des lectures Ouikalendar (supprimées au bout d'un jour ; une demande non prise en 2 min est ignorée). |
 | `watches` | Groupes surveillés. |
@@ -170,7 +183,7 @@ RLS activé partout sans politique : seul le relais (rôle service) lit et écri
 | Forum Skipass | Page des sujets de Serre Chevalier, sujets « ouik / forfait / groupe » (6 max) | Sujets dont le dernier message date d'avant 2026 ignorés. |
 | Recherche web | API Brave Search (secret `BRAVE_API_KEY`), 3 requêtes, 8 pages lues max | Facebook exclu. |
 | Liens partagés | Table `shared_links` | Partage Android, raccourci iPhone, case « Ajouter un lien ». |
-| Facebook | **Non lu** | Abandonné : Facebook bloque les navigateurs pilotés (double authentification). |
+| Facebook | Fil public du groupe, lecture optionnelle par le lecteur Windows | Derniers 10 jours, invitations vérifiées sur Ouik et indexées par le relais. |
 
 ---
 
@@ -197,7 +210,7 @@ RLS activé partout sans politique : seul le relais (rôle service) lit et écri
    `verify_jwt` = true. Remplacer `<COMMIT>` par l'identifiant complet du commit à mettre en ligne.
 
 ### Base
-Changements de schéma : migration Supabase, puis reporter la modification dans `supabase/schema.sql`.
+Changements de schéma : migration Supabase, puis reporter la modification dans `supabase/schema.sql`. L'index Facebook utilise les colonnes existantes de `app_config` et ne requiert aucune migration.
 
 ### VM
 1. Modifier `vm/…`, augmenter `$Version` dans `install.ps1` (et le titre dans `install.bat`), commit et push sur `main`.
@@ -213,6 +226,7 @@ Changements de schéma : migration Supabase, puis reporter la modification dans 
 | Clé anon Supabase | `web/config.js`, `config.env` | — (publique par conception, protégée par RLS) |
 | Clé VAPID privée | `app_config.vapid_private` | le dépôt, l'appli |
 | Clé Brave Search | Secret d'Edge Function `BRAVE_API_KEY` | le dépôt |
+| Session Facebook | Profil Chromium dédié sur la machine du lecteur | le dépôt, Supabase, les journaux |
 | Clé service Supabase | Fournie automatiquement à la fonction (`SUPABASE_SERVICE_ROLE_KEY`) | partout ailleurs |
 
 Changer la clé de la VM : générer une nouvelle valeur, la mettre dans `config.env` sur la VM, mettre son sha256 dans `app_config.fb_key_sha256`, relancer `install.bat`.
@@ -244,7 +258,7 @@ Journaux : `C:\OuikFinder\vm\service.log` (VM) ; Supabase → Edge Functions →
 - La capacité d'un groupe est supposée être 8 places.
 - La grille Holiski est figée au 29/11/2026, le tarif parrain (23 €) n'est pas proposé.
 - Au-delà de 5 jours, le prix Ouik est extrapolé (Ouik vend jusqu'à 5 jours : il faut 2 groupes).
-- Le groupe Facebook n'est pas lu automatiquement.
+- La source Facebook peut être partielle, notamment en cas de limite de défilement, d'accès interrompu ou de changement de structure du fil. Les posts qui ne contiennent qu'une demande de groupe et les commentaires repliés sont hors périmètre.
 - La surveillance dépend de la VM : VM éteinte = pas de relecture (le rappel de la veille n'est envoyé que lors d'une relecture entre 18h et 22h).
 
 ---
@@ -259,3 +273,4 @@ Journaux : `C:\OuikFinder\vm\service.log` (VM) ; Supabase → Edge Functions →
 | 29/11/2026 | lecteur v7-v9b | Lecture des vrais boutons de groupe, lien Ouik récupéré au clic, prix « €35,40 », seulement les jours demandés, seconde tentative, pas de cache si lecture incomplète, diagnostic dans le statut. |
 | 29/11/2026 | appli | Ouikalendar chargé à part (résultats en 3-5 s). |
 | 29/11/2026 | lecteur v10 | Prix d'un groupe selon son remplissage, seuil face à Holiski / prix public, abonnement Holiski, groupes de moins de 4 traités à part, surveillance avec notifications (relecture toutes les 2 h, rappel la veille). |
+| 29/11/2026 | lecteur v11 | Index Facebook optionnel sur dix jours, validation sur Ouik et fusion avec Ouikalendar. |
