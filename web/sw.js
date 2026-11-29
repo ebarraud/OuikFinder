@@ -1,6 +1,6 @@
 // Garde l'interface en cache ; les recherches passent toujours par le réseau.
-const CACHE = "ouikfinder-v5";
-const SHELL = ["./", "index.html", "style.css?v=7", "app.js?v=7", "config.js", "share.html", "manifest.webmanifest",
+const CACHE = "serrecheap-v1";
+const SHELL = ["./", "index.html", "style.css?v=8", "app.js?v=8", "config.js", "share.html", "manifest.webmanifest",
   "icons/icon-192.png", "icons/icon-512.png"];
 
 self.addEventListener("install", (e) => {

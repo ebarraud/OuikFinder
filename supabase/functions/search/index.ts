@@ -185,7 +185,15 @@ async function ouikCalendar(from: string, persons: number): Promise<DayPrice[]> 
   const k = `${from}|${persons}`;
   const c = priceCache.get(k);
   if (c && Date.now() - c.at < 10 * 60_000) return c.data;
-  const raw = JSON.parse(await get(`${OUIK}/api/pricing/view/date?date=${from}&nbPerson=${persons}&dayNumber=1`));
+  const u = `${OUIK}/api/pricing/view/date?date=${from}&nbPerson=${persons}&dayNumber=1`;
+  let txt: string;
+  try {
+    txt = await get(u, 20000);
+  } catch {
+    await new Promise((r) => setTimeout(r, 800)); // seconde tentative si Ouik a mis trop de temps
+    txt = await get(u, 20000);
+  }
+  const raw = JSON.parse(txt);
   const data: DayPrice[] = (raw.response ?? []).map((x: any) => ({
     date: x.pricing.date,
     price: x.pricing.price / 100,

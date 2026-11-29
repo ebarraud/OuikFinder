@@ -1,6 +1,6 @@
-# OuikFinder
+# SerreCheap
 
-Appli (PWA) pour trouver le forfait **Ouik** le moins cher à Serre Chevalier : tu entres la date, le nombre de jours et le nombre de skieurs, elle affiche en direct le prix Ouik, les jours les moins chers autour, et les groupes / liens trouvés.
+Appli (PWA) pour trouver le forfait le moins cher à Serre Chevalier pour un jour donné (Ouik, Holiski, groupes à rejoindre, prix public) : tu entres la date, le nombre de jours et le nombre de skieurs, elle affiche en direct le prix Ouik, les jours les moins chers autour, et les groupes / liens trouvés.
 
 **Appli :** https://ebarraud.github.io/OuikFinder/
 
@@ -33,7 +33,7 @@ Rien ne tourne en tâche de fond : le relais ne travaille que pendant une recher
 - **Android (Chrome)** : ouvre l'adresse de l'appli → menu ⋮ → « Installer l'application ». OuikFinder apparaît ensuite dans le menu « Partager » : partage un post Facebook qui contient un lien Ouik, il est enregistré.
 - **iPhone (Safari)** : ouvre l'adresse → bouton Partager → « Sur l'écran d'accueil ».
   Pour partager un lien depuis Facebook : appli **Raccourcis** → nouveau raccourci → « Afficher dans la feuille de partage » (types : URL, texte) → action « Ouvrir les URL » avec
-  `https://ebarraud.github.io/OuikFinder/share.html?text=` suivi de la variable *Entrée du raccourci* (encodée avec l'action « Encoder en URL »). Nomme-le « OuikFinder ».
+  `https://ebarraud.github.io/OuikFinder/share.html?text=` suivi de la variable *Entrée du raccourci* (encodée avec l'action « Encoder en URL »). Nomme-le « SerreCheap ».
 
 ## Lecteur Ouikalendar sur la VM Windows
 
@@ -49,7 +49,7 @@ La VM n'ouvre aucun port : toutes les 4 secondes, elle demande au relais s'il y 
 
 Journal : `C:\OuikFinder\vm\service.log`.
 
-Le groupe Facebook n'est pas lu automatiquement (Facebook bloque les navigateurs pilotés) : pour un lien vu sur Facebook, utilise « Partager » vers OuikFinder ou la case « Ajouter un lien ».
+Le groupe Facebook n'est pas lu automatiquement (Facebook bloque les navigateurs pilotés) : pour un lien vu sur Facebook, utilise « Partager » vers SerreCheap ou la case « Ajouter un lien ».
 
 ## Recherche web (optionnelle)
 

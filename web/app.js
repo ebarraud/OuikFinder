@@ -57,7 +57,7 @@
   document.querySelectorAll("[data-step]").forEach((b) => b.addEventListener("click", () => setSkiers(state.skiers + +b.dataset.step)));
 
   let saved = {};
-  try { saved = JSON.parse(localStorage.getItem("ouikfinder") || "{}"); } catch {}
+  try { saved = JSON.parse(localStorage.getItem("serrecheap") || "{}"); } catch {}
   setDate(saved.date && saved.date >= minDate && saved.date <= SEASON_END ? saved.date : minDate);
   setDays(1);
   setSkiers(1);
@@ -93,7 +93,7 @@
   // ---------- recherche ----------
   async function search() {
     if (!state.date) return;
-    try { localStorage.setItem("ouikfinder", JSON.stringify({ date: state.date })); } catch {}
+    try { localStorage.setItem("serrecheap", JSON.stringify({ date: state.date })); } catch {}
     toast("");
     $("go").disabled = true;
     startLoading();
@@ -117,12 +117,16 @@
     const { date, days, skiers } = j.query;
     const opts = j.options || [];
     const pub = opts.find((o) => o.kind === "public");
-    const best = opts[0];
+    // disponible tout de suite = ce qu'on peut acheter sans chercher d'autres skieurs
+    const isReady = (o) => o.kind === "public" || o.kind === "holiski" || o.kind === "join" || (o.kind === "ouik" && skiers >= 4);
+    const ready = opts.filter(isReady).sort((a, b) => a.total - b.total);
+    const best = ready[0];
+    const actions = opts.filter((o) => !isReady(o) && best && o.total < best.total).sort((a, b) => a.total - b.total);
     $("results").hidden = false;
 
-    // meilleur prix
+    // meilleur prix disponible maintenant
     const period = days > 1 ? `du ${fr(date, { day: "numeric", month: "short" })} au ${fr(addDays(date, days - 1), { day: "numeric", month: "short" })}` : `le ${longDate(date)}`;
-    $("heroKicker").textContent = `Le moins cher ${period}${skiers > 1 ? ` · ${skiers} skieurs` : ""}`;
+    $("heroKicker").textContent = `Disponible tout de suite ${period}${skiers > 1 ? ` · ${skiers} skieurs` : ""}`;
     $("heroPrice").textContent = best ? euro(best.total) : "–";
     $("heroLabel").textContent = best ? best.label : "Aucun prix disponible";
     if (best && pub && best !== pub) {
@@ -141,8 +145,31 @@
       go.textContent = best.kind === "join" ? "Rejoindre ce groupe" : best.kind === "holiski" ? "Aller sur Holiski" : best.kind === "public" ? "Acheter sur l'e-shop" : "Créer mon groupe sur Ouik";
     }
 
-    // autres options
-    $("options").replaceChildren(...opts.slice(1).map((o) => {
+    // pour payer encore moins : ce qu'il faut faire
+    const need = Math.max(0, 4 - skiers);
+    const howTo = (o) => {
+      if (o.kind === "ouik") return need ? `Trouve ${need} skieur${need > 1 ? "s" : ""} de plus et crée un groupe Ouik à 4.` : `Crée un groupe Ouik avec tes ${skiers} skieurs.`;
+      if (o.kind === "ouik8") return skiers >= 4 ? `Complète ton groupe Ouik jusqu'à 8 personnes (${8 - skiers} de plus), ou rejoins un groupe de 8.` : "Rejoins un groupe Ouik qui sera complet à 8, ou crée-le et partage le lien.";
+      return o.note || o.label;
+    };
+    $("actionsCard").hidden = !actions.length;
+    $("actions").replaceChildren(...actions.map((o) => {
+      const li = el("li", "opt");
+      li.append(el("span", "opt-label", howTo(o)));
+      const side = el("div", "opt-side");
+      side.append(el("span", "opt-price good", euro(o.total)));
+      side.append(el("span", "opt-delta good", `−${euro(best.total - o.total)}`));
+      const ou = safeUrl(o.url);
+      if (ou) { const a = el("a", "opt-go", "Sur Ouik"); a.href = ou; a.target = "_blank"; a.rel = "noopener"; side.append(a); }
+      li.append(side);
+      li.append(el("span", "opt-note", "Le groupe dispose de 6 jours pour se remplir ; plus il y a de monde, plus le prix baisse pour tous."));
+      return li;
+    }));
+
+    // autres options disponibles tout de suite
+    const others = ready.slice(1);
+    $("othersCard").hidden = !others.length;
+    $("options").replaceChildren(...others.map((o) => {
       const li = el("li", "opt");
       li.append(el("span", "opt-label", o.label));
       const side = el("div", "opt-side");
@@ -246,6 +273,9 @@
       });
       return sec;
     }));
+
+    const ouikSrc = cons.find((c) => c.name.startsWith("Ouik"));
+    if (ouikSrc && ouikSrc.status !== "ok") toast("Les prix Ouik n'ont pas répondu cette fois : le classement est incomplet. Relance la recherche dans un instant.");
 
     $("hero").scrollIntoView({ behavior: "smooth", block: "start" });
   }
