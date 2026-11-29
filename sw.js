@@ -1,6 +1,6 @@
 // Garde l'interface en cache ; les recherches passent toujours par le réseau.
-const CACHE = "serrecheap-v1";
-const SHELL = ["./", "index.html", "style.css?v=8", "app.js?v=8", "config.js", "share.html", "manifest.webmanifest",
+const CACHE = "serrecheap-v3";
+const SHELL = ["./", "index.html", "style.css?v=10", "app.js?v=10", "config.js", "share.html", "manifest.webmanifest",
   "icons/icon-192.png", "icons/icon-512.png"];
 
 self.addEventListener("install", (e) => {
@@ -21,4 +21,17 @@ self.addEventListener("fetch", (e) => {
       return r;
     }).catch(() => caches.match(e.request).then((m) => m || caches.match("index.html"))),
   );
+});
+
+// ---------- notifications (groupes surveillés) ----------
+self.addEventListener("push", (e) => {
+  let d = {};
+  try { d = e.data ? e.data.json() : {}; } catch { d = { title: "SerreCheap", body: e.data && e.data.text() }; }
+  e.waitUntil(self.registration.showNotification(d.title || "SerreCheap", {
+    body: d.body || "", icon: "icons/icon-192.png", badge: "icons/icon-192.png", data: { url: d.url || "./" },
+  }));
+});
+self.addEventListener("notificationclick", (e) => {
+  e.notification.close();
+  e.waitUntil(self.clients.openWindow(e.notification.data && e.notification.data.url || "./"));
 });

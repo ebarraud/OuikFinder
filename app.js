@@ -1,5 +1,5 @@
 (() => {
-  const { api, anonKey } = window.OUIKFINDER;
+  const { api, anonKey, vapidPublic } = window.OUIKFINDER;
   const $ = (id) => document.getElementById(id);
   const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
   const headers = { Authorization: `Bearer ${anonKey}`, apikey: anonKey };
@@ -13,7 +13,7 @@
   const SEASON_START = "2026-12-05", SEASON_END = "2027-04-18";
 
   // ---------- état du formulaire ----------
-  const state = { date: null, days: 1, skiers: 1 };
+  const state = { date: null, days: 1, skiers: 1, holiskiPass: false };
   const minDate = (() => { const t = addDays(todayIso(), 1); return t > SEASON_START ? t : SEASON_START; })();
   $("date").min = minDate;
 
@@ -61,6 +61,17 @@
   setDate(saved.date && saved.date >= minDate && saved.date <= SEASON_END ? saved.date : minDate);
   setDays(1);
   setSkiers(1);
+  state.holiskiPass = !!saved.holiskiPass;
+  $("holiskiPass").checked = state.holiskiPass;
+  $("holiskiPass").addEventListener("change", () => {
+    state.holiskiPass = $("holiskiPass").checked;
+    save();
+    if (lastResult) render(lastResult);
+  });
+  function save() {
+    try { localStorage.setItem("serrecheap", JSON.stringify({ date: state.date, holiskiPass: state.holiskiPass })); } catch {}
+  }
+  let lastResult = null;
 
   function toast(msg, kind = "warn") {
     const t = $("toast");
@@ -71,7 +82,7 @@
   }
 
   // ---------- chargement ----------
-  const STEPS = ["Prix Ouik en direct", "Grille Holiski", "Prix public", "Ouikalendar (ta VM)", "Forum Skipass", "Recherche web (Brave)"];
+  const STEPS = ["Prix Ouik en direct", "Grille Holiski", "Prix public", "Forum Skipass", "Recherche web (Brave)"];
   let stepTimer = null;
   function startLoading() {
     $("results").hidden = true;
@@ -91,18 +102,38 @@
   }
 
   // ---------- recherche ----------
+  let searchId = 0;
   async function search() {
     if (!state.date) return;
-    try { localStorage.setItem("serrecheap", JSON.stringify({ date: state.date })); } catch {}
+    save();
     toast("");
     $("go").disabled = true;
     startLoading();
+    const q = `date=${state.date}&days=${state.days}&skiers=${state.skiers}`;
+    const id = ++searchId;
+    // Ouikalendar (lu par la VM) est lent : on le lance à part et on l'ajoute dès qu'il arrive
+    const vm = fetch(`${api}/vm?${q}`, { headers }).then((r) => r.json()).catch((e) => ({ status: `erreur : ${e.message}`, links: [], options: [] }));
     try {
-      const r = await fetch(`${api}?date=${state.date}&days=${state.days}&skiers=${state.skiers}`, { headers });
+      const r = await fetch(`${api}?${q}&vm=0`, { headers });
       const j = await r.json();
       if (!r.ok) throw new Error(j.error || `erreur ${r.status}`);
       stopLoading();
       render(j);
+      const vs = $("vmStatus");
+      vs.hidden = false; vs.classList.remove("done");
+      $("vmText").textContent = "Lecture de Ouikalendar en cours (jusqu'à 1 min)… les groupes s'ajouteront ici.";
+      const v = await vm;
+      if (id !== searchId) return;
+      const n = (v.links || []).length;
+      j.links = [...(v.links || []), ...(j.links || [])];
+      j.options = [...(j.options || []), ...(v.options || [])].sort((a, b) => a.total - b.total);
+      const c = (j.consulted || []).find((x) => /Ouikalendar/.test(x.name));
+      if (c) { c.status = v.status || "erreur"; c.found = n; }
+      render(j);
+      vs.classList.add("done");
+      $("vmText").textContent = /^ok/.test(v.status || "")
+        ? (n ? `Ouikalendar : ${n} groupe${n > 1 ? "s" : ""} trouvé${n > 1 ? "s" : ""} pour ta date, ajouté${n > 1 ? "s" : ""} ci-dessous.` : "Ouikalendar : aucun groupe pour ta date.")
+        : `Ouikalendar n'a pas répondu (${v.status || "erreur"}).`;
     } catch (err) {
       stopLoading();
       toast(`La recherche n'a pas abouti (${err.message}). Vérifie ta connexion et réessaie.`);
@@ -112,16 +143,110 @@
   }
   $("search").addEventListener("submit", (e) => { e.preventDefault(); search(); });
 
+  // ---------- surveillance d'un groupe (notifications) ----------
+  const WKEY = "serrecheap-watch";
+  const watched = () => { try { return JSON.parse(localStorage.getItem(WKEY) || "[]"); } catch { return []; } };
+  const setWatched = (l) => { try { localStorage.setItem(WKEY, JSON.stringify(l)); } catch {} renderWatched(); };
+  const b64 = (s) => { const p = "=".repeat((4 - (s.length % 4)) % 4); const r = atob((s + p).replace(/-/g, "+").replace(/_/g, "/")); return Uint8Array.from([...r].map((c) => c.charCodeAt(0))); };
+  async function pushSub() {
+    if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) {
+      throw new Error("ce navigateur ne gère pas les notifications. Sur iPhone, ajoute d'abord SerreCheap à l'écran d'accueil (Partager → Sur l'écran d'accueil) et ouvre-le depuis l'icône");
+    }
+    if ((await Notification.requestPermission()) !== "granted") throw new Error("notifications refusées : autorise-les dans les réglages du navigateur");
+    const reg = await navigator.serviceWorker.ready;
+    return (await reg.pushManager.getSubscription()) || reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64(vapidPublic) });
+  }
+  function watchButton(o, date, days, skiers) {
+    const b = el("button", "opt-go");
+    b.type = "button";
+    const on = () => watched().some((w) => w.url === o.url);
+    const paint = () => { b.textContent = on() ? "Surveillé ✓" : "Surveiller"; b.classList.toggle("on", on()); };
+    paint();
+    b.addEventListener("click", async () => {
+      b.disabled = true;
+      try {
+        if (on()) { await unwatch(o.url); }
+        else {
+          const sub = await pushSub();
+          const r = await fetch(`${api}/watch`, { method: "POST", headers: { ...headers, "Content-Type": "application/json" },
+            body: JSON.stringify({ sub: sub.toJSON(), date, days, skiers, holiskiPass: state.holiskiPass, ouikLink: o.url, captain: o.captain }) });
+          const jr = await r.json();
+          if (!r.ok) throw new Error(jr.error || `erreur ${r.status}`);
+          setWatched([...watched().filter((w) => w.url !== o.url), { url: o.url, date, captain: o.captain || null }]);
+          toast("Je surveille ce groupe : notification s'il passe devant, et rappel la veille au soir.", "ok");
+        }
+      } catch (e) { toast(`Surveillance impossible : ${e.message}.`); }
+      b.disabled = false;
+      paint();
+    });
+    return b;
+  }
+  async function unwatch(url) {
+    try {
+      const reg = await navigator.serviceWorker.ready;
+      const sub = await reg.pushManager.getSubscription();
+      if (sub) await fetch(`${api}/unwatch`, { method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify({ endpoint: sub.endpoint, ouikLink: url }) });
+    } catch {}
+    setWatched(watched().filter((w) => w.url !== url));
+  }
+  function renderWatched() {
+    const l = watched().filter((w) => w.date >= todayIso());
+    $("watchCard").hidden = !l.length;
+    $("watchList").replaceChildren(...l.map((w) => {
+      const li = el("li", "opt");
+      li.append(el("span", "opt-label", `${w.captain ? `Groupe de ${w.captain}` : "Groupe Ouik"} · ${fr(w.date)}`));
+      const side = el("div", "opt-btns");
+      const a = el("a", "opt-go", "Ouvrir"); a.href = w.url; a.target = "_blank"; a.rel = "noopener";
+      const x = el("button", "opt-go", "Arrêter"); x.type = "button"; x.addEventListener("click", () => unwatch(w.url));
+      side.append(a, x);
+      li.append(side);
+      return li;
+    }));
+  }
+  renderWatched();
+
   // ---------- affichage ----------
   function render(j) {
+    lastResult = j;
     const { date, days, skiers } = j.query;
-    const opts = j.options || [];
+    // prix Ouik par personne pour le séjour selon la taille du groupe (4 à 8)
+    const gs = j.prices?.groupSizes || [];
+    const k = days / Math.min(days, 5);
+    const size = (n) => { const g = gs.find((x) => x.persons === n); return g?.total != null ? +(g.total * k).toFixed(2) : null; };
+    const opts = (j.options || []).map((o) => ({ ...o }));
+    for (const o of opts) {
+      if (o.kind === "holiski") {
+        if (!state.holiskiPass) {
+          o.total = +(o.total + 29).toFixed(2);
+          o.label = "Holiski (abonnement compris)";
+          o.note = "Prix adulte + abonnement de la saison (29 €, 23 € avec un parrain). Si tu l'as déjà, coche la case en haut.";
+        } else {
+          o.note = "Prix adulte 18-64 ans, abonnement déjà pris.";
+        }
+        o.perDay = +(o.total / days).toFixed(2);
+      }
+      if (o.kind === "join" && o.places != null) {
+        // un groupe Ouik compte 8 places ; tu paies le prix final du groupe
+        o.members = Math.max(0, 8 - o.places);
+        o.fits = o.places >= skiers;
+        o.under4 = o.members + skiers < 4; // Ouik demande au moins 4 personnes
+        const now = size(Math.min(8, Math.max(4, o.members + skiers)));
+        if (now != null) { o.total = now; o.perDay = +(now / days).toFixed(2); }
+        o.full = size(8);
+      }
+    }
     const pub = opts.find((o) => o.kind === "public");
     // disponible tout de suite = ce qu'on peut acheter sans chercher d'autres skieurs
-    const isReady = (o) => o.kind === "public" || o.kind === "holiski" || o.kind === "join" || (o.kind === "ouik" && skiers >= 4);
+    const isReady = (o) => o.kind === "public" || o.kind === "holiski" || (o.kind === "join" && o.fits !== false && !o.under4) || (o.kind === "ouik" && skiers >= 4);
     const ready = opts.filter(isReady).sort((a, b) => a.total - b.total);
     const best = ready[0];
     const actions = opts.filter((o) => !isReady(o) && best && o.total < best.total).sort((a, b) => a.total - b.total);
+    // groupes existants qui peuvent passer devant s'ils grossissent
+    const grow = opts.filter((o) => o.kind === "join" && o.fits !== false && o !== best && o.full != null && best && o.full < best.total);
+    for (const o of grow) {
+      for (let n = 4; n <= 8; n++) { const v = size(n); if (v != null && v < best.total) { o.need = n; break; } }
+      if (o.under4) o.total = size(4);
+    }
     $("results").hidden = false;
 
     // meilleur prix disponible maintenant
@@ -152,8 +277,36 @@
       if (o.kind === "ouik8") return skiers >= 4 ? `Complète ton groupe Ouik jusqu'à 8 personnes (${8 - skiers} de plus), ou rejoins un groupe de 8.` : "Rejoins un groupe Ouik qui sera complet à 8, ou crée-le et partage le lien.";
       return o.note || o.label;
     };
-    $("actionsCard").hidden = !actions.length;
-    $("actions").replaceChildren(...actions.map((o) => {
+    $("actionsCard").hidden = !actions.length && !grow.length;
+    const growLis = grow.map((o) => {
+      const li = el("li", "opt opt-grow");
+      const who = o.captain ? `le groupe de ${o.captain}` : "ce groupe";
+      const missing = o.need ? Math.max(1, o.need - o.members - skiers) : null;
+      li.append(el("span", "opt-label", `Rejoins ${who} (${o.members} inscrit${o.members > 1 ? "s" : ""}) et attends qu'il grossisse`));
+      const side = el("div", "opt-side");
+      side.append(el("span", "opt-price good", `→ ${euro(o.full)}`));
+      side.append(el("span", "opt-delta", o.under4 ? `à 4 : ${euro(o.total)}` : `aujourd'hui ${euro(o.total)}`));
+      const btns = el("div", "opt-btns");
+      const ou = safeUrl(o.url);
+      if (ou) { const a = el("a", "opt-go", "Rejoindre"); a.href = ou; a.target = "_blank"; a.rel = "noopener"; btns.append(a); }
+      btns.append(watchButton(o, date, days, skiers));
+      side.append(btns);
+      li.append(side);
+      li.append(el("span", "opt-note",
+        `Passe sous ${best.label.toLowerCase().startsWith("holiski") ? "Holiski" : best.label} (${euro(best.total)}) dès ${o.need} personnes` +
+        (missing ? ` : il manque ${missing} skieur${missing > 1 ? "s" : ""} en plus de toi.` : ".") +
+        ` ${euro(o.full)} s'il est complet à 8. Tu paies le prix final : rejoindre tôt ne coûte rien de plus si le groupe grossit` +
+        (o.under4 ? `, mais Ouik demande au moins 4 personnes pour que le groupe se fasse.` : `, mais s'il n'atteint pas ${o.need} tu paieras ${euro(o.total)}.`)));
+      const m = el("div", "meter");
+      for (let i = 1; i <= 8; i++) {
+        const c = el("i", i <= o.members ? "in" : i <= o.members + skiers ? "you" : "");
+        if (i === o.need) c.classList.add("goal");
+        m.append(c);
+      }
+      li.append(m);
+      return li;
+    });
+    $("actions").replaceChildren(...growLis, ...actions.map((o) => {
       const li = el("li", "opt");
       li.append(el("span", "opt-label", howTo(o)));
       const side = el("div", "opt-side");
@@ -167,7 +320,7 @@
     }));
 
     // autres options disponibles tout de suite
-    const others = ready.slice(1);
+    const others = ready.slice(1).filter((o) => !grow.includes(o));
     $("othersCard").hidden = !others.length;
     $("options").replaceChildren(...others.map((o) => {
       const li = el("li", "opt");
