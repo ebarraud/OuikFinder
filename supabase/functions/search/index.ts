@@ -31,6 +31,8 @@ const json = (body: unknown, status = 200) =>
   });
 
 // ---------- utilitaires ----------
+/** Lien Ouik propre (Ouikalendar écrit parfois « .ski//group/… »). */
+const cleanOuik = (u: unknown) => (u ? String(u).replace(/(ouik-serrechevalier\.ski)\/+/i, "$1/").split("?")[0] : null);
 const GROUP_RE = /https?:\/\/(?:www\.)?ouik-serrechevalier\.ski\/group\/[A-Za-z0-9_-]+/gi;
 const ANY_OUIK_RE = /https?:\/\/(?:www\.)?ouik-serrechevalier\.ski\/[^\s"'<>)\]]*/gi;
 
@@ -365,7 +367,7 @@ async function ouikalendar(date: string, days: number): Promise<{ status: string
         return {
           source: "Ouikalendar",
           page: x.permalink ?? "https://www.ouikalendar.fr/",
-          ouikLink: x.ouikLink ?? null,
+          ouikLink: cleanOuik(x.ouikLink),
           snippet: String(x.text ?? "").replace(/\s+/g, " ").slice(0, 220),
           dates,
           match: matchLevel(dates, date, days),
@@ -476,7 +478,7 @@ async function watchReport(date: string, items: any[]) {
     const { size, ref } = await watchPrices(date, w.days, w.holiski_pass);
     const who = w.captain ? `le groupe de ${w.captain}` : "le groupe";
     const Who = who[0].toUpperCase() + who.slice(1);
-    const g = items.find((x) => String(x.ouikLink ?? "").split("?")[0] === w.ouik_link);
+    const g = items.find((x) => cleanOuik(x.ouikLink) === w.ouik_link);
     const msgs: [string, string][] = [];
     if (!g) {
       if (st.seen && !st.gone) msgs.push([`${Who} a disparu`, `Il n'est plus sur Ouikalendar (complet ou supprimé). Pour le ${frDay(date)}, ${ref.label} reste à ${eur(ref.total)}.`]);
@@ -533,10 +535,10 @@ Deno.serve(async (req) => {
 
     if (req.method === "POST" && path === "/watch") {
       const b = await req.json();
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(b.date ?? "") || !b.sub?.endpoint || !/ouik-serrechevalier\.ski\/group\//.test(String(b.ouikLink ?? ""))) return json({ error: "demande incomplète" }, 400);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(b.date ?? "") || !b.sub?.endpoint || !/ouik-serrechevalier\.ski\/+group\//.test(String(b.ouikLink ?? ""))) return json({ error: "demande incomplète" }, 400);
       const row = {
         ski_date: b.date, days: Math.min(6, Math.max(1, +b.days || 1)), skiers: Math.min(8, Math.max(1, +b.skiers || 1)),
-        holiski_pass: !!b.holiskiPass, ouik_link: String(b.ouikLink).split("?")[0], captain: b.captain ? String(b.captain).slice(0, 60) : null,
+        holiski_pass: !!b.holiskiPass, ouik_link: cleanOuik(b.ouikLink)!, captain: b.captain ? String(b.captain).slice(0, 60) : null,
         sub: b.sub, endpoint: b.sub.endpoint, active: true, state: {},
       };
       const { data, error } = await db.from("watches").upsert(row, { onConflict: "endpoint,ouik_link" }).select("id").single();
