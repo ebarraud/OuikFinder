@@ -13,7 +13,6 @@ create extension if not exists pgcrypto with schema extensions;
 -- Réglages et secrets côté serveur ---------------------------------------------------------
 -- clés utilisées :
 --   fb_key_sha256  empreinte sha256 (hex) de la clé de la VM (OUIKFINDER_KEY dans config.env)
---   facebook_status / facebook_snapshot : état et invitations vérifiées, écrits par le relais.
 --   vm_seen        dernier passage de la VM (mis à jour à chaque vm_take_job, toutes les ~4 s)
 --   vapid_public   clé publique VAPID des notifications (la même est dans web/config.js)
 --   vapid_private  clé privée VAPID (ne JAMAIS la mettre dans le dépôt)

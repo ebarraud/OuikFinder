@@ -26,7 +26,7 @@ $RepoZip  = "https://github.com/ebarraud/OuikFinder/archive/refs/heads/main.zip"
 $PyUrl    = "https://www.python.org/ftp/python/3.12.8/python-3.12.8-amd64.exe"
 $Here     = Split-Path -Parent $MyInvocation.MyCommand.Path
 $TaskName = "OuikFinder"
-$Version  = "v12 - supervision du lecteur et index Facebook optionnel"
+$Version  = "v10 - 29/11/2026 16h00 - surveillance des groupes (notifications)"
 
 function Step($n, $msg) { Write-Host ""; Write-Host "[$n/8] $msg" -ForegroundColor Cyan }
 function Ok($msg)       { Write-Host "  OK  $msg" -ForegroundColor Green }
@@ -44,13 +44,14 @@ if (-not (Test-Path $cfg)) {
   if (Test-Path $alt) { Rename-Item $alt "config.env"; } else { Fail "config.env introuvable a cote de install.bat." }
 }
 Write-Host "OuikFinder - installeur $Version" -ForegroundColor Magenta
-Write-Host "Installation d'OuikFinder (lecteur Ouikalendar et Facebook optionnel) dans $Dest" -ForegroundColor Yellow
+Write-Host "Installation d'OuikFinder (lecteur Ouikalendar) dans $Dest" -ForegroundColor Yellow
 
 # --- 0 bis. arret de l'ancienne version (sinon ses fichiers sont verrouilles) ---
 Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
 Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
-  Where-Object { $_.CommandLine -match 'ouikalendar_service\.py|supervise\.py|OuikFinder\\vm\\start\.bat' } |
+  Where-Object { $_.CommandLine -match 'ouikalendar_service|fb_service|vm\\start\.bat|vm-facebook\\start\.bat' } |
   ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+Get-Process cloudflared -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 Start-Sleep 2
 
 # --- 1. Python ---
@@ -99,17 +100,16 @@ $code = Run-Native { & $PythonExe -m playwright install chromium }
 if ($code -ne 0) { Fail "installation de Chromium echouee (code $code)." }
 Ok "Chromium pret"
 
-# --- 5. connexion sortante ---
+# --- 5. plus de tunnel : la VM va chercher les demandes elle-meme ---
 Step 5 "Connexion au relais (sans tunnel)"
+$cf = Join-Path $Dest "cloudflared.exe"
+if (Test-Path $cf) { Remove-Item $cf -Force -ErrorAction SilentlyContinue }
 Ok "aucun port ni tunnel necessaire"
 
-# --- 6. activation Facebook optionnelle ---
-Step 6 "Option Facebook"
-if (Select-String -Path $cfg -Pattern '^\s*FACEBOOK_ENABLED\s*=\s*1\s*$' -Quiet) {
-  Ok "active : profil dedie dans le dossier de l'application"
-} else {
-  Ok "desactive : configurer le profil avec facebook-login.bat avant activation"
-}
+# --- 6. nettoyage de l'ancien module Facebook ---
+Step 6 "Nettoyage"
+if (Test-Path "C:\OuikFinder\vm-facebook") { Remove-Item "C:\OuikFinder\vm-facebook" -Recurse -Force -ErrorAction SilentlyContinue }
+Ok "ancien module Facebook supprime (s'il existait)"
 
 # --- 7. tache de demarrage automatique ---
 Step 7 "Demarrage automatique"
@@ -118,7 +118,7 @@ Write-Host "  Windows a besoin du mot de passe de $user pour lancer le service a
 $cred = Get-Credential -UserName $user -Message "Mot de passe Windows de $user (pour la tache OuikFinder)"
 $action   = New-ScheduledTaskAction -Execute "cmd.exe" -Argument "/c `"$Dest\start.bat`"" -WorkingDirectory $Dest
 $trigger  = New-ScheduledTaskTrigger -AtStartup
-$settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 5) -StartWhenAvailable -MultipleInstances IgnoreNew
+$settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 5) -StartWhenAvailable
 Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
 Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Settings $settings `
   -User $cred.UserName -Password $cred.GetNetworkCredential().Password -RunLevel Limited | Out-Null
@@ -126,11 +126,12 @@ Ok "tache '$TaskName' creee (au demarrage de la VM)"
 
 # --- 8. lancement et test ---
 Step 8 "Lancement et test"
-# arrete l'ancienne version si elle tourne encore (tache et processus OuikFinder)
+# arrete l'ancienne version si elle tourne encore (tache, python, cloudflared)
 Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
 Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
-  Where-Object { $_.CommandLine -match 'ouikalendar_service\.py|supervise\.py|OuikFinder\\vm\\start\.bat' } |
+  Where-Object { $_.CommandLine -match 'ouikalendar_service|fb_service|vm\\start\.bat|vm-facebook\\start\.bat' } |
   ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+Get-Process cloudflared -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 Start-Sleep 3
 $log = Join-Path $Dest "service.log"
 if (Test-Path $log) { Remove-Item $log -Force -ErrorAction SilentlyContinue }

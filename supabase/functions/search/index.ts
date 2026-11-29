@@ -5,7 +5,6 @@
 // POST /search/share     {url, date?, note?}     → enregistre un lien partagé
 // POST /search/watch | /search/unwatch           → surveiller un groupe (notifications)
 // POST /search/watch-report {key, date, items}   → la VM envoie la lecture des dates surveillées depuis Facebook
-// POST /search/facebook-report {key, status, items} : index Facebook de la VM.
 // Ouikalendar : la VM du bureau prend les demandes dans la table vm_jobs (fonctions vm_take_job / vm_finish_job)
 
 import { createClient } from "npm:@supabase/supabase-js@2";
@@ -35,13 +34,6 @@ const json = (body: unknown, status = 200) =>
 /** Lien Ouik propre (Ouikalendar écrit parfois « .ski//group/… »). */
 const cleanOuik = (u: unknown) => (u ? String(u).replace(/(ouik-serrechevalier\.ski)\/+/i, "$1/").split("?")[0] : null);
 const GROUP_RE = /https?:\/\/(?:www\.)?ouik-serrechevalier\.ski\/group\/[A-Za-z0-9_-]+/gi;
-const FACEBOOK_GROUP = "https://www.facebook.com/groups/484792575772143/";
-const FACEBOOK_POST = /^https:\/\/www\.facebook\.com\/groups\/484792575772143\/posts\/\d+\/$/;
-const FACEBOOK_MAX_AGE = 3 * 3600_000;
-const FACEBOOK_POST_AGE = 10 * 24 * 3600_000;
-function groupKey(value: unknown) {
-  return cleanOuik(value)?.match(/^https?:\/\/(?:www\.)?ouik-serrechevalier\.ski\/group\/(ord_[a-z0-9-]+)\/?(?:#.*)?$/i)?.[1].toLowerCase();
-}
 const ANY_OUIK_RE = /https?:\/\/(?:www\.)?ouik-serrechevalier\.ski\/[^\s"'<>)\]]*/gi;
 
 const MONTHS: Record<string, number> = {
@@ -156,8 +148,6 @@ type Item = {
   dates: string[];
   match: string;
   postedAt?: string | null;
-  facebookPage?: string;
-  places?: number;
 };
 
 type Consulted = { group: string; name: string; url: string; status: string; found?: number; detail?: string };
@@ -408,88 +398,6 @@ async function shared(date: string, days: number): Promise<Item[]> {
   }).filter((it) => it.match !== "autre");
 }
 
-// ---------- invitations Facebook vérifiées sur Ouik ----------
-type FacebookOffer = {
-  ouikLink: string; facebookPage: string; skiDate: string; days: number;
-  places: number; postedAt: string; checkedAt: string; closesAt: string;
-};
-
-function validateFacebookOffer(value: unknown, now: number): FacebookOffer | null {
-  if (!value || typeof value !== "object") return null;
-  const row = value as FacebookOffer;
-  const id = groupKey(row.ouikLink);
-  if (!id || !FACEBOOK_POST.test(row.facebookPage) || !/^\d{4}-\d{2}-\d{2}$/.test(row.skiDate)
-    || !Number.isInteger(row.days) || row.days < 1 || row.days > 5
-    || !Number.isInteger(row.places) || row.places < 0 || row.places > 8) return null;
-  const posted = Date.parse(row.postedAt);
-  const checked = Date.parse(row.checkedAt);
-  const closes = Date.parse(row.closesAt);
-  if (![posted, checked, closes].every(Number.isFinite) || checked > now + 300_000
-    || posted > now + 300_000 || posted < now - FACEBOOK_POST_AGE || checked < now - FACEBOOK_MAX_AGE) return null;
-  return { ouikLink: OUIK + "/group/" + id, facebookPage: row.facebookPage, skiDate: row.skiDate,
-    days: row.days, places: row.places, postedAt: row.postedAt, checkedAt: row.checkedAt, closesAt: row.closesAt };
-}
-
-function facebookOffers(value: unknown, now: number): FacebookOffer[] {
-  return Array.isArray(value)
-    ? value.slice(0, 60).map((row) => validateFacebookOffer(row, now)).filter((row): row is FacebookOffer => row !== null)
-    : [];
-}
-
-function previousFacebook(value: string | undefined, now: number) {
-  try { return facebookOffers(JSON.parse(value ?? "[]"), now); } catch { return []; }
-}
-
-async function facebookReport(body: Record<string, unknown>) {
-  const key = await config("fb_key_sha256");
-  if (typeof body.key !== "string" || !key || (await sha256hex(body.key)) !== key.value) return json({ error: "clé invalide" }, 403);
-  if (!["ok", "partiel", "arrêté", "erreur"].includes(String(body.status)) || !Array.isArray(body.items) || body.items.length > 60) {
-    return json({ error: "rapport Facebook invalide" }, 400);
-  }
-  const now = Date.now();
-  const rows = [{ key: "facebook_status", value: String(body.status), updated_at: new Date(now).toISOString() }];
-  if (body.status === "ok" || body.status === "partiel") {
-    const incoming = facebookOffers(body.items, now);
-    const previous = body.status === "partiel" ? previousFacebook((await config("facebook_snapshot"))?.value, now) : [];
-    const merged = new Map([...previous, ...incoming].map((row) => [row.ouikLink, row]));
-    const items = Array.from(merged.values()).sort((a, b) => Date.parse(b.checkedAt) - Date.parse(a.checkedAt)).slice(0, 60);
-    rows.push({ key: "facebook_snapshot", value: JSON.stringify(items), updated_at: new Date(now).toISOString() });
-  }
-  const { error } = await db.from("app_config").upsert(rows, { onConflict: "key" });
-  return error ? json({ error: "enregistrement Facebook impossible" }, 500) : json({ ok: true });
-}
-
-async function facebook(date: string, days: number, skiers: number): Promise<{ status: string; items: Item[] }> {
-  const { data, error } = await db.from("app_config").select("key,value,updated_at").in("key", ["facebook_status", "facebook_snapshot"]);
-  if (error) return { status: "indisponible", items: [] };
-  const status = data?.find((row) => row.key === "facebook_status");
-  const snapshot = data?.find((row) => row.key === "facebook_snapshot");
-  const now = Date.now();
-  const items: Item[] = previousFacebook(snapshot?.value, now)
-    .filter((row) => row.skiDate === date && row.days === days && row.places >= skiers && Date.parse(row.closesAt) > now)
-    .map((row) => ({
-      source: "Facebook", page: row.facebookPage, facebookPage: row.facebookPage, ouikLink: row.ouikLink,
-      snippet: "Places vérifiées sur Ouik : " + row.places, dates: [row.skiDate], match: "exacte",
-      postedAt: row.postedAt, places: row.places,
-    }));
-  return { status: !status ? "non configuré" : now - Date.parse(status.updated_at) > FACEBOOK_MAX_AGE ? "collecte ancienne" : status.value, items };
-}
-
-function mergeOffers(items: Item[]) {
-  const unique = new Map<string, Item>();
-  for (const item of items) {
-    const id = groupKey(item.ouikLink) ?? ((item.ouikLink ?? item.page) + "|" + item.snippet.slice(0, 60));
-    const previous = unique.get(id);
-    if (!previous) {
-      unique.set(id, item);
-      continue;
-    }
-    const primary = item.source === "Ouikalendar" || (previous.source !== "Ouikalendar" && item.source === "Facebook") ? item : previous;
-    unique.set(id, { ...primary, facebookPage: previous.facebookPage ?? item.facebookPage });
-  }
-  return [...unique.values()];
-}
-
 // ---------- vraie proposition de groupe ? ----------
 // On ne garde que : un lien de groupe Ouik, une fiche Ouikalendar, un lien partagé,
 // ou un message qui propose / cherche un groupe (places, rejoindre, on est 3…).
@@ -505,7 +413,7 @@ function isGroupOffer(it: Item) {
 function joinOptions(items: Item[], days: number) {
   const out: any[] = [];
   for (const l of items) {
-    if (l.source === "Facebook" || !l.ouikLink || l.match !== "exacte" || /\bcomplet\b/i.test(l.snippet)) continue;
+    if (!l.ouikLink || l.match !== "exacte" || /\bcomplet\b/i.test(l.snippet)) continue;
     const pr = priceIn(l.snippet);
     if (pr == null) continue;
     const places = l.snippet.match(/(\d+)\s*places? disponibles?/i)?.[1];
@@ -644,8 +552,6 @@ Deno.serve(async (req) => {
       await db.from("watches").update({ active: false }).eq("endpoint", String(b.endpoint ?? "")).eq("ouik_link", cleanOuik(b.ouikLink) ?? "");
       return json({ ok: true });
     }
-    if (req.method === "POST" && path === "/facebook-report") return await facebookReport(await req.json());
-
     if (req.method === "POST" && path === "/watch-report") {
       const b = await req.json();
       const { data: k } = await db.from("app_config").select("value").eq("key", "fb_key_sha256").single();
@@ -669,21 +575,19 @@ Deno.serve(async (req) => {
       const days = Math.min(6, Math.max(1, +(url.searchParams.get("days") ?? 1)));
       const skiers = Math.min(20, Math.max(1, +(url.searchParams.get("skiers") ?? 4)));
 
-      const [prices, skipass, web, okal, share, fb] = await Promise.allSettled([
+      const [prices, skipass, web, okal, share] = await Promise.allSettled([
         ouikPrices(date, Math.min(days, 5), skiers),
         skipassForum(date, days),
         braveSearch(date, days),
         url.searchParams.get("vm") === "0" ? Promise.resolve({ status: "en cours (résultat séparé)", items: [] as Item[] }) : ouikalendar(date, days),
         shared(date, days),
-        facebook(date, days, skiers),
       ]);
       const val = <T>(p: PromiseSettledResult<T>, d: T) => (p.status === "fulfilled" ? p.value : d);
       const okRes = val(okal, { status: "erreur", items: [] as Item[] });
       const skp = val(skipass, { items: [] as Item[], pages: [] as Consulted[] });
       const wb = val(web, { items: [] as Item[], pages: [] as Consulted[] });
-      const fbRes = val(fb, { status: "indisponible", items: [] as Item[] });
-      const all = [...val(share, []), ...okRes.items, ...skp.items, ...wb.items, ...fbRes.items];
-      const dedup = mergeOffers(all)
+      const all = [...val(share, []), ...okRes.items, ...skp.items, ...wb.items];
+      const dedup = [...new Map(all.map((it) => [(it.ouikLink ?? it.page) + "|" + it.snippet.slice(0, 60), it])).values()]
         .filter(isGroupOffer)
         .filter((it) => it.match !== "autre")
         .filter((it) => it.match !== "inconnue" || it.ouikLink || it.source === "Ouikalendar")
@@ -731,8 +635,6 @@ Deno.serve(async (req) => {
           status: okRes.status, found: okRes.items.length },
         { group: "Groupes à rejoindre", name: "Liens ajoutés ou partagés depuis ton téléphone", url: "https://ebarraud.github.io/OuikFinder/",
           status: "ok", found: nShared },
-        { group: "Groupes à rejoindre", name: "Facebook – Ouik Serre Chevalier", url: FACEBOOK_GROUP,
-          status: fbRes.status, found: fbRes.items.length },
         ...skp.pages,
         ...(Deno.env.get("BRAVE_API_KEY") ? wb.pages : [{ group: "Recherche web", name: "Brave Search", url: "https://brave.com/search/api/", status: "non configuré" }]),
       ];
@@ -748,7 +650,6 @@ Deno.serve(async (req) => {
           skipass: skipass.status === "fulfilled" ? "ok" : "indisponible",
           web: Deno.env.get("BRAVE_API_KEY") ? (web.status === "fulfilled" ? "ok" : "indisponible") : "non configuré",
           ouikalendar: okRes.status,
-          facebook: fbRes.status,
         },
         generatedAt: new Date().toISOString(),
       });
