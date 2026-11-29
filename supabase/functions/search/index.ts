@@ -3,7 +3,7 @@
 //
 // GET  /search?date=AAAA-MM-JJ&days=N&skiers=N  → prix Ouik + liens trouvés
 // POST /search/share     {url, date?, note?}     → enregistre un lien partagé depuis Facebook
-// POST /search/register  {url, token} + header x-key → la VM du bureau annonce l'adresse de son tunnel (lecteur Ouikalendar)
+// Ouikalendar : la VM du bureau prend les demandes dans la table vm_jobs (fonctions vm_take_job / vm_finish_job)
 
 import { createClient } from "npm:@supabase/supabase-js@2";
 
@@ -11,7 +11,7 @@ const OUIK = "https://www.ouik-serrechevalier.ski";
 const UA = "OuikFinder/1.0 (usage perso, recherche ponctuelle)";
 const CORS = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, apikey, content-type, x-key",
+  "Access-Control-Allow-Headers": "authorization, apikey, content-type",
   "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
 };
 
@@ -311,46 +311,41 @@ async function braveSearch(date: string, days: number): Promise<Item[]> {
 }
 
 // ---------- 3. Ouikalendar, lu par la VM du bureau ----------
-async function sha256(s: string) {
-  const b = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
-  return [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("");
-}
 async function config(key: string) {
   const { data } = await db.from("app_config").select("value, updated_at").eq("key", key).maybeSingle();
   return data;
 }
 
 async function ouikalendar(date: string, days: number): Promise<{ status: string; items: Item[] }> {
-  const ep = await config("fb_endpoint");
-  if (!ep) return { status: "non configuré", items: [] };
-  const token = (await config("fb_token"))?.value ?? "";
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 100000);
-  try {
-    const r = await fetch(`${ep.value}/search?date=${date}&days=${days}`, {
-      headers: { "x-token": token },
-      signal: ctrl.signal,
-    });
-    if (!r.ok) return { status: `erreur ${r.status}`, items: [] };
-    const j = await r.json();
-    const items: Item[] = (j.items ?? []).map((x: any) => {
-      const dates: string[] = Array.isArray(x.dates) && x.dates.length ? x.dates : findDates(String(x.text ?? ""));
-      return {
-        source: "Ouikalendar",
-        page: x.permalink ?? "https://www.ouikalendar.fr/",
-        ouikLink: x.ouikLink ?? null,
-        snippet: String(x.text ?? "").replace(/\s+/g, " ").slice(0, 220),
-        dates,
-        match: matchLevel(dates, date, days),
-        postedAt: x.postedAt ?? null,
-      };
-    });
-    return { status: j.status ?? "ok", items };
-  } catch {
-    return { status: "VM injoignable", items: [] };
-  } finally {
-    clearTimeout(timer);
+  // la VM du bureau vient chercher les demandes elle-même (pas de tunnel) : on dépose une demande et on attend
+  const seen = await config("vm_seen");
+  if (!seen) return { status: "non configuré", items: [] };
+  if (Date.now() - Date.parse(seen.updated_at) > 60_000) return { status: "VM éteinte ou déconnectée", items: [] };
+  const { data: job, error } = await db.from("vm_jobs").insert({ ski_date: date, days }).select("id").single();
+  if (error || !job) return { status: "erreur base", items: [] };
+  const deadline = Date.now() + 95_000;
+  while (Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 1500));
+    const { data } = await db.from("vm_jobs").select("status, result").eq("id", job.id).single();
+    if (data?.status === "done") {
+      const j = data.result ?? {};
+      const items: Item[] = (j.items ?? []).map((x: any) => {
+        const dates: string[] = Array.isArray(x.dates) && x.dates.length ? x.dates : findDates(String(x.text ?? ""));
+        return {
+          source: "Ouikalendar",
+          page: x.permalink ?? "https://www.ouikalendar.fr/",
+          ouikLink: x.ouikLink ?? null,
+          snippet: String(x.text ?? "").replace(/\s+/g, " ").slice(0, 220),
+          dates,
+          match: matchLevel(dates, date, days),
+          postedAt: x.postedAt ?? null,
+        };
+      });
+      return { status: j.status ?? "ok", items };
+    }
   }
+  await db.from("vm_jobs").delete().eq("id", job.id);
+  return { status: "VM trop lente (pas de réponse en 95 s)", items: [] };
 }
 
 // ---------- 4. Liens partagés depuis le téléphone ----------
@@ -377,21 +372,6 @@ Deno.serve(async (req) => {
   const path = url.pathname.replace(/^.*\/search/, "") || "/";
 
   try {
-    if (req.method === "POST" && path === "/register") {
-      const key = req.headers.get("x-key") ?? "";
-      const expected = (await config("fb_key_sha256"))?.value;
-      if (!expected || (await sha256(key)) !== expected) return json({ error: "clé invalide" }, 401);
-      const { url: tunnel, token } = await req.json();
-      if (!/^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/i.test(tunnel ?? "")) return json({ error: "adresse refusée" }, 400);
-      if (typeof token !== "string" || token.length < 24) return json({ error: "jeton manquant" }, 400);
-      const now = new Date().toISOString();
-      await db.from("app_config").upsert([
-        { key: "fb_endpoint", value: tunnel, updated_at: now },
-        { key: "fb_token", value: token, updated_at: now },
-      ]);
-      return json({ ok: true });
-    }
-
     if (req.method === "POST" && path === "/share") {
       const body = await req.json();
       const link = String(body.url ?? body.text ?? "").match(GROUP_RE)?.[0] ?? String(body.url ?? body.text ?? "").match(ANY_OUIK_RE)?.[0];

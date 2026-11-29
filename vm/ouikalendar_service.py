@@ -1,8 +1,9 @@
 """
 OuikFinder – lecture de Ouikalendar (à lancer sur la VM Windows).
 
-Quand tu lances une recherche sur ton téléphone, le relais Supabase appelle ce service.
-Il ouvre la page publique https://www.ouikalendar.fr/ dans un navigateur invisible,
+Quand tu lances une recherche sur ton téléphone, le relais Supabase dépose une demande
+dans la base. Ce service vérifie les demandes toutes les 4 secondes (simple appel HTTPS
+sortant, aucun port ouvert, aucun tunnel), puis il ouvre la page publique https://www.ouikalendar.fr/ dans un navigateur invisible,
 comme un visiteur (sans connexion), va au mois de ta date, ouvre chaque groupe affiché
 et renvoie ceux qui tombent sur tes jours : date, places, prix, capitaine et lien Ouik.
 
@@ -12,13 +13,11 @@ Une seule lecture par mois toutes les 10 minutes au maximum (sinon cache).
 import json
 import os
 import re
-import secrets
-import subprocess
 import threading
 import time
+import urllib.error
 import urllib.request
 from datetime import date, timedelta
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from playwright.sync_api import sync_playwright
@@ -37,15 +36,12 @@ def load_env():
 
 
 load_env()
-RELAY = os.environ.get("OUIKFINDER_RELAY", "https://bjuiovhcxanjivjdcmkt.supabase.co/functions/v1/search")
+SUPABASE = os.environ.get("OUIKFINDER_SUPABASE", "https://bjuiovhcxanjivjdcmkt.supabase.co")
 ANON = os.environ["OUIKFINDER_ANON_KEY"]
 KEY = os.environ["OUIKFINDER_KEY"]
 SITE = "https://www.ouikalendar.fr/"
-PORT = int(os.environ.get("PORT", "8765"))
-CLOUDFLARED = os.environ.get("CLOUDFLARED", str(HERE / "cloudflared.exe"))
+POLL_SECONDS = 4
 CACHE_SECONDS = 600
-
-TOKEN = secrets.token_urlsafe(32)
 MOIS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août",
         "septembre", "octobre", "novembre", "décembre"]
 MOIS_COURT = {"janv": 1, "févr": 2, "fevr": 2, "mars": 3, "avr": 4, "mai": 5, "juin": 6, "juil": 7,
@@ -162,86 +158,48 @@ def search(day: date, days: int) -> tuple:
     return items, status
 
 
-class Handler(BaseHTTPRequestHandler):
-    def log_message(self, *a):
-        pass
-
-    def _send(self, code, body):
-        data = json.dumps(body, ensure_ascii=False).encode("utf-8")
-        self.send_response(code)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Content-Length", str(len(data)))
-        self.end_headers()
-        self.wfile.write(data)
-
-    def do_GET(self):
-        if self.path == "/health":
-            return self._send(200, {"ok": True})
-        if not secrets.compare_digest(self.headers.get("x-token", ""), TOKEN):
-            return self._send(401, {"error": "non autorisé"})
-        m = re.match(r"^/search\?date=(\d{4}-\d{2}-\d{2})&days=(\d+)", self.path)
-        if not m:
-            return self._send(400, {"error": "paramètres attendus : date, days"})
-        try:
-            items, status = search(date.fromisoformat(m.group(1)), max(1, min(6, int(m.group(2)))))
-            log(f"recherche {m.group(1)} : {len(items)} groupe(s) ({status})")
-            self._send(200, {"status": status, "items": items})
-        except Exception as e:  # noqa: BLE001
-            log("erreur :", e)
-            self._send(200, {"status": f"erreur : {e}", "items": []})
-
-
-def register(url: str):
+def rpc(name: str, payload: dict):
+    """Appel d'une fonction de la base Supabase (HTTPS sortant uniquement)."""
     req = urllib.request.Request(
-        RELAY + "/register",
-        data=json.dumps({"url": url, "token": TOKEN}).encode(),
-        headers={"Content-Type": "application/json", "Authorization": f"Bearer {ANON}", "x-key": KEY},
+        f"{SUPABASE}/rest/v1/rpc/{name}",
+        data=json.dumps({"p_key": KEY, **payload}).encode("utf-8"),
+        headers={"Content-Type": "application/json", "apikey": ANON, "Authorization": f"Bearer {ANON}"},
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=20) as r:
-        return r.read().decode()
-
-
-def start_tunnel():
-    proc = subprocess.Popen(
-        [CLOUDFLARED, "tunnel", "--no-autoupdate", "--protocol", "http2", "--url", f"http://localhost:{PORT}"],
-        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1,
-    )
-    for line in proc.stdout:
-        m = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", line)
-        if m:
-            url = m.group(0)
-            # attend que l'adresse du tunnel soit vraiment joignable avant de l'annoncer
-            for _ in range(30):
-                try:
-                    with urllib.request.urlopen(url + "/health", timeout=10) as r:
-                        if r.status == 200:
-                            break
-                except Exception:
-                    pass
-                time.sleep(3)
-            log("tunnel joignable :", url)
-            for _ in range(10):
-                try:
-                    log("tunnel :", url, "-> enregistrement :", register(url))
-                    break
-                except Exception as e:  # noqa: BLE001
-                    log("enregistrement impossible, nouvel essai dans 15 s :", e)
-                    time.sleep(15)
-            break
-    threading.Thread(target=lambda: [None for _ in proc.stdout], daemon=True).start()
-    return proc
+    with urllib.request.urlopen(req, timeout=30) as r:
+        body = r.read().decode("utf-8")
+        return json.loads(body) if body else None
 
 
 def main():
-    server = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    log(f"service Ouikalendar prêt sur le port {PORT}")
+    log("lecteur Ouikalendar démarré, vérification des demandes toutes les", POLL_SECONDS, "s")
+    connected = False
     while True:
-        proc = start_tunnel()
-        proc.wait()
-        log("tunnel arrêté, redémarrage dans 10 s")
-        time.sleep(10)
+        try:
+            jobs = rpc("vm_take_job", {}) or []
+            if not connected:
+                log("relais OK : connecté à Supabase")
+                connected = True
+            for job in jobs:
+                try:
+                    items, status = search(date.fromisoformat(job["ski_date"]), max(1, min(6, int(job["days"]))))
+                    log(f"recherche {job['ski_date']} : {len(items)} groupe(s) ({status})")
+                    result = {"status": status, "items": items}
+                except Exception as e:  # noqa: BLE001
+                    log("erreur de lecture :", e)
+                    result = {"status": f"erreur : {e}", "items": []}
+                rpc("vm_finish_job", {"p_id": job["id"], "p_result": result})
+        except urllib.error.HTTPError as e:
+            detail = e.read().decode("utf-8", "replace")[:200]
+            log("relais : erreur", e.code, detail)
+            connected = False
+            time.sleep(30 if "cle invalide" in detail else 10)
+        except Exception as e:  # noqa: BLE001
+            if connected:
+                log("relais injoignable :", e)
+            connected = False
+            time.sleep(10)
+        time.sleep(POLL_SECONDS)
 
 
 if __name__ == "__main__":

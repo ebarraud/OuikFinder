@@ -15,7 +15,7 @@ Relais Supabase (Edge Function « search », projet ouik-serre-che)
    ├─ Forum Skipass Serre Chevalier
    ├─ Recherche web Brave (optionnelle, secret BRAVE_API_KEY)
    ├─ Liens partagés depuis le téléphone (table shared_links)
-   └─ Lecteur Ouikalendar sur la VM du bureau (via tunnel Cloudflare)
+   └─ Lecteur Ouikalendar sur la VM du bureau (la VM vient chercher les demandes en HTTPS, table vm_jobs)
 ```
 
 Rien ne tourne en tâche de fond : le relais ne travaille que pendant une recherche.
@@ -43,7 +43,9 @@ Ouikalendar (https://www.ouikalendar.fr/) est le calendrier où le groupe Facebo
 
 1. Mets `install.bat` (dossier `vm`) et ton `config.env` dans un même dossier sur la VM.
 2. Double-clic sur `install.bat` et accepte la demande d'administrateur.
-3. Le script installe Python, Playwright et Chromium, télécharge le module et cloudflared dans `C:\OuikFinder\vm`, demande ton mot de passe Windows pour la tâche de démarrage, puis lance et teste le service.
+3. Le script installe Python, Playwright et Chromium, télécharge le module dans `C:\OuikFinder\vm`, demande ton mot de passe Windows pour la tâche de démarrage, puis lance et teste le service.
+
+La VM n'ouvre aucun port : toutes les 4 secondes, elle demande au relais s'il y a une recherche en attente (fonction `vm_take_job`), la traite et renvoie le résultat (`vm_finish_job`). Ça fonctionne derrière un pare-feu d'entreprise.
 
 Journal : `C:\OuikFinder\vm\service.log`.
 

@@ -23,7 +23,6 @@ $ProgressPreference = "SilentlyContinue"
 
 $Dest     = "C:\OuikFinder\vm"
 $RepoZip  = "https://github.com/ebarraud/OuikFinder/archive/refs/heads/main.zip"
-$CfUrl    = "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe"
 $PyUrl    = "https://www.python.org/ftp/python/3.12.8/python-3.12.8-amd64.exe"
 $Here     = Split-Path -Parent $MyInvocation.MyCommand.Path
 $TaskName = "OuikFinder"
@@ -99,10 +98,11 @@ $code = Run-Native { & $PythonExe -m playwright install chromium }
 if ($code -ne 0) { Fail "installation de Chromium echouee (code $code)." }
 Ok "Chromium pret"
 
-# --- 5. tunnel cloudflared ---
-Step 5 "Tunnel Cloudflare"
-Invoke-WebRequest $CfUrl -OutFile (Join-Path $Dest "cloudflared.exe")
-Ok "cloudflared.exe telecharge"
+# --- 5. plus de tunnel : la VM va chercher les demandes elle-meme ---
+Step 5 "Connexion au relais (sans tunnel)"
+$cf = Join-Path $Dest "cloudflared.exe"
+if (Test-Path $cf) { Remove-Item $cf -Force -ErrorAction SilentlyContinue }
+Ok "aucun port ni tunnel necessaire"
 
 # --- 6. nettoyage de l'ancien module Facebook ---
 Step 6 "Nettoyage"
@@ -134,14 +134,14 @@ Start-Sleep 3
 $log = Join-Path $Dest "service.log"
 if (Test-Path $log) { Remove-Item $log -Force -ErrorAction SilentlyContinue }
 Start-ScheduledTask -TaskName $TaskName
-Write-Host "  attente de l'ouverture du tunnel (jusqu'a 90 s)..."
+Write-Host "  attente de la connexion au relais (jusqu'a 90 s)..."
 $okRun = $false
 for ($i = 0; $i -lt 45; $i++) {
   Start-Sleep 2
   if (Test-Path $log) {
     $content = Get-Content $log -Raw -ErrorAction SilentlyContinue
-    if ($content -match '"ok":\s*true') { $okRun = $true; break }
-    if ($content -match "cle invalide|clé invalide|Traceback") { break }
+    if ($content -match 'relais OK') { $okRun = $true; break }
+    if ($content -match "cle invalide|Traceback") { break }
   }
 }
 Write-Host ""
