@@ -1,5 +1,5 @@
 // Garde l'interface en cache ; les recherches passent toujours par le réseau.
-const CACHE = "ouikfinder-v2";
+const CACHE = "ouikfinder-v3";
 const SHELL = ["./", "index.html", "style.css", "app.js", "config.js", "share.html", "manifest.webmanifest",
   "icons/icon-192.png", "icons/icon-512.png"];
 

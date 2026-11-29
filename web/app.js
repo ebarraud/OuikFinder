@@ -14,8 +14,6 @@
   const minDate = (() => { const t = addDays(todayIso(), 1); return t > "2026-12-05" ? t : "2026-12-05"; })();
   $("date").min = minDate;
   $("date").value = saved.date && saved.date >= minDate ? saved.date : minDate;
-  if (saved.days) $("days").value = saved.days;
-  if (saved.skiers) $("skiers").value = saved.skiers;
 
   document.querySelectorAll("[data-step]").forEach((b) =>
     b.addEventListener("click", () => {
@@ -67,6 +65,30 @@
     $("results").hidden = false;
     const { days, skiers, date } = j.query;
     const p = j.prices;
+
+    // classement des options
+    const ol = $("options");
+    const opts = j.options || [];
+    $("bestTitle").textContent = `Le meilleur prix pour le ${frDate(date, { weekday: "long", day: "numeric", month: "long" })}${days > 1 ? ` (${days} jours)` : ""}`;
+    ol.replaceChildren(...opts.map((o, i) => {
+      const li = document.createElement("li");
+      li.className = "opt" + (i === 0 ? " top" : "");
+      const head = document.createElement("div"); head.className = "opt-head";
+      const lab = document.createElement("span"); lab.className = "opt-label"; lab.textContent = o.label;
+      const pr = document.createElement("span"); pr.className = "opt-price"; pr.textContent = euro(o.total);
+      head.append(lab, pr);
+      li.append(head);
+      const sub = document.createElement("div"); sub.className = "opt-sub";
+      sub.textContent = (days > 1 ? `${euro(o.perDay)} / jour` : "") + (o.note ? (days > 1 ? " · " : "") + o.note : "");
+      if (sub.textContent) li.append(sub);
+      const u = safeUrl(o.url);
+      if (u) {
+        const a = document.createElement("a"); a.href = u; a.target = "_blank"; a.rel = "noopener";
+        a.className = "opt-go"; a.textContent = o.kind === "join" ? "Rejoindre" : o.kind === "public" ? "Acheter" : "Y aller";
+        li.append(a);
+      }
+      return li;
+    }));
 
     // prix
     if (p && p.ok) {

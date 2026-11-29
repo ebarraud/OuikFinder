@@ -226,6 +226,39 @@ async function ouikPrices(date: string, days: number, skiers: number) {
   };
 }
 
+// ---------- 1 bis. Holiski (grille publiée sur holiskiserrechevalier.com, relevée le 29/11/2026) ----------
+// d = prix adulte par jour de la semaine : [dim, lun, mar, mer, jeu, ven, sam]
+const HOLISKI: { from: string; to: string; d: number[] }[] = [
+  { from: "2026-12-05", to: "2026-12-11", d: [42, 46.5, 46.5, 46.5, 46.5, 46.5, 42] },
+  { from: "2026-12-12", to: "2026-12-18", d: [42, 46.5, 46.5, 46.5, 46.5, 46.5, 38] },
+  { from: "2026-12-19", to: "2026-12-25", d: [57.6, 57.6, 57.6, 57.6, 57.6, 52.5, 52.5] },
+  { from: "2026-12-26", to: "2027-01-01", d: [58, 57.6, 57.6, 57.6, 57.6, 57.6, 58] },
+  { from: "2027-01-02", to: "2027-01-08", d: [40.8, 57.6, 57.6, 57.6, 57.6, 57.6, 52.5] },
+  { from: "2027-01-09", to: "2027-01-22", d: [40.8, 57.6, 57.6, 57.6, 57.6, 57.6, 40.8] },
+  { from: "2027-01-23", to: "2027-01-29", d: [52.5, 57.6, 57.6, 57.6, 57.6, 57.6, 52.5] },
+  { from: "2027-01-30", to: "2027-02-05", d: [57.6, 57.6, 57.6, 57.6, 57.6, 57.6, 52.5] },
+  { from: "2027-02-06", to: "2027-02-12", d: [50.6, 57.6, 57.6, 57.6, 57.6, 57.6, 50.6] },
+  { from: "2027-02-13", to: "2027-02-26", d: [59.5, 59.5, 59.5, 59.5, 59.5, 59.5, 52.5] },
+  { from: "2027-02-27", to: "2027-03-05", d: [52.5, 57.6, 57.6, 57.6, 57.6, 57.6, 52.5] },
+  { from: "2027-03-06", to: "2027-03-12", d: [50.6, 57.6, 57.6, 57.6, 57.6, 57.6, 50.6] },
+  { from: "2027-03-13", to: "2027-03-19", d: [40.8, 57.6, 57.6, 57.6, 57.6, 57.6, 40.8] },
+  { from: "2027-03-20", to: "2027-03-26", d: [52.5, 57.6, 57.6, 57.6, 57.6, 57.6, 52.5] },
+  { from: "2027-03-27", to: "2027-04-02", d: [39, 35, 46.5, 46.5, 46.5, 40.8, 38] },
+  { from: "2027-04-03", to: "2027-04-09", d: [40.8, 33.5, 33.5, 33.5, 33.5, 33.5, 40.8] },
+  { from: "2027-04-10", to: "2027-04-16", d: [31.5, 33.5, 33.5, 33.5, 33.5, 33.5, 31.5] },
+  { from: "2027-04-17", to: "2027-04-18", d: [25, 25, 25, 25, 25, 25, 25] },
+];
+function holiskiDay(iso: string): number | null {
+  const p = HOLISKI.find((x) => iso >= x.from && iso <= x.to);
+  return p ? p.d[new Date(iso + "T12:00:00Z").getUTCDay()] : null;
+}
+
+/** Prix à payer par jour dans un texte de fiche (« Prix 38,50 € »). */
+function priceIn(text: string): number | null {
+  const m = text.match(/prix[^0-9]{0,20}(\d{2,3}(?:[.,]\d{1,2})?)\s*€/i) ?? text.match(/(\d{2,3}(?:[.,]\d{1,2})?)\s*€/);
+  return m ? +m[1].replace(",", ".") : null;
+}
+
 // ---------- 2. Forums publics ----------
 async function skipassForum(date: string, days: number): Promise<Item[]> {
   const listUrl = "https://www.skipass.com/forum-station/serre-chevalier/forum.html";
@@ -388,8 +421,43 @@ Deno.serve(async (req) => {
         .filter((it) => it.match !== "inconnue" || it.ouikLink || it.source === "Ouikalendar")
         .sort((a, b) => (RANK[a.match] - RANK[b.match]) || (+!!b.ouikLink - +!!a.ouikLink));
 
+      // ----- classement des façons d'acheter pour ces dates (prix par personne) -----
+      const stay = Array.from({ length: days }, (_, i) => addDays(date, i));
+      const p = val(prices, null);
+      const options: { kind: string; label: string; total: number; perDay: number; url: string; note?: string }[] = [];
+      const add = (kind: string, label: string, total: number, url: string, note?: string) =>
+        options.push({ kind, label, total: +total.toFixed(2), perDay: +(total / days).toFixed(2), url, note });
+      const pub = p?.publicDay ?? 68;
+      add("public", "Prix public (guichet ou e-shop)", pub * days, "https://www.serrechevalier-pass.com/",
+        "Tarif fixe de la saison, sans condition.");
+      if (p?.ok) {
+        const mine = p.groupSizes.find((g) => g.persons === p.yourSize);
+        if (mine?.perDay != null) {
+          add("ouik", `Créer ton groupe Ouik à ${p.yourSize}`, mine.perDay * days, `${OUIK}/organize`,
+            skiers < 4 ? `Il faut être au moins 4 : trouve ${4 - skiers} skieur(s) de plus.` : days > 5 ? "Ouik va jusqu'à 5 jours : prends 2 groupes." : undefined);
+        }
+        const eight = p.groupSizes.find((g) => g.persons === 8);
+        if (eight?.perDay != null && p.yourSize < 8) {
+          add("ouik8", "Groupe Ouik complet à 8", eight.perDay * days, `${OUIK}/organize`,
+            `Si vous complétez le groupe jusqu'à 8 (ou rejoignez un groupe de 8).`);
+        }
+      }
+      const hol = stay.map(holiskiDay);
+      if (hol.every((x) => x != null)) {
+        add("holiski", "Holiski (ski à la carte)", hol.reduce((s, x) => s + x!, 0), "https://www.holiskiserrechevalier.com/",
+          "Prix adulte 18-64 ans, plus l'abonnement Holiski de la saison : 29 € (23 € avec un parrain).");
+      }
+      for (const l of dedup) {
+        if (!l.ouikLink || l.match !== "exacte") continue;
+        const pr = priceIn(l.snippet);
+        if (pr == null) continue;
+        add("join", `Rejoindre un groupe Ouik existant (${l.source})`, pr * days, l.ouikLink, l.snippet.slice(0, 120));
+      }
+      options.sort((a, b) => a.total - b.total);
+
       return json({
         query: { date, days, skiers },
+        options,
         prices: val(prices, null),
         links: dedup.slice(0, 40),
         sources: {
