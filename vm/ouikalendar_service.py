@@ -123,17 +123,22 @@ def read_month(year: int, month: int, wanted: set, stats: dict) -> list:
                 if d in wanted:
                     todo.append((x["i"], d))
             stats["vus"] += len(info)
+            stats["jour"] += len(todo)
+            if info and not todo:
+                stats["erreurs"].append("cases lues : " + ", ".join(f"{x['day']}{'*' if x['outside'] else ''}" for x in info[:8]))
             log(f"{target} : {len(info)} groupe(s) dans le mois, {len(todo)} sur tes jours")
             for i, d in todo:
                 try:
-                    buttons.nth(i).click(timeout=3000)
-                    dialog = page.get_by_role("dialog")
-                    dialog.wait_for(timeout=4000)
-                    page.wait_for_timeout(250)
-                    text = dialog.inner_text()
-                    if "Capitaine" not in text:
+                    buttons.nth(i).evaluate("b => b.click()")  # clic direct, même si un autre élément le recouvre
+                    dialog = page.locator("[role=dialog]").filter(has_text="Capitaine").first
+                    try:
+                        dialog.wait_for(timeout=6000)
+                    except Exception:
+                        stats["erreurs"].append(f"{d.day}/{d.month} : fiche non ouverte")
                         page.keyboard.press("Escape")
                         continue
+                    page.wait_for_timeout(300)
+                    text = dialog.inner_text()
                     g = {"text": re.sub(r"\s+", " ", text)[:600], "ouikLink": None, "date": d.isoformat()}
                     groups.append(g)  # gardé même si le lien n'est pas récupéré
                     stats["lus"] += 1
@@ -142,9 +147,9 @@ def read_month(year: int, month: int, wanted: set, stats: dict) -> list:
                     if not link:
                         # le lien s'ouvre au clic sur « Rejoindre le groupe sur Ouik » : on le note sans ouvrir Ouik
                         page.evaluate("window.__opened = []")
-                        join = dialog.get_by_role("button", name=re.compile(r"Rejoindre", re.I))
+                        join = dialog.locator("button, a").filter(has_text=re.compile(r"Rejoindre", re.I))
                         if join.count():
-                            join.first.click(timeout=3000)
+                            join.first.evaluate("b => b.click()")
                             page.wait_for_timeout(500)
                             if "ouik-serrechevalier.ski" in page.url:  # la page a navigué au lieu d'ouvrir un onglet
                                 link = page.url
@@ -158,6 +163,7 @@ def read_month(year: int, month: int, wanted: set, stats: dict) -> list:
                     page.wait_for_timeout(250)
                 except Exception as e:  # noqa: BLE001
                     log("fiche illisible :", e)
+                    stats["erreurs"].append(f"{d.day}/{d.month} : {str(e).splitlines()[0][:120]}")
                     try:
                         page.keyboard.press("Escape")
                     except Exception:
@@ -176,7 +182,7 @@ def read_month(year: int, month: int, wanted: set, stats: dict) -> list:
 
 def search(day: date, days: int) -> tuple:
     stay = [day + timedelta(d) for d in range(days)]
-    stats = {"vus": 0, "lus": 0, "liens": 0}
+    stats = {"vus": 0, "jour": 0, "lus": 0, "liens": 0, "erreurs": []}
     items, cached = [], True
     with _lock:
         todo = [d for d in stay if not (_cache.get(d) and time.time() - _cache[d][0] < CACHE_SECONDS)]
@@ -189,7 +195,8 @@ def search(day: date, days: int) -> tuple:
         for d in stay:
             for g in _cache[d][1]:
                 items.append({**g, "permalink": SITE, "dates": [g["date"]]})
-    status = "ok (cache)" if cached else f"ok v8 : {stats['vus']} groupe(s) dans le mois, {stats['lus']} fiche(s) lue(s), {stats['liens']} lien(s)"
+    status = "ok (cache)" if cached else (f"ok v9 : {stats['vus']} groupe(s) dans le mois, {stats['jour']} sur tes jours, {stats['lus']} fiche(s) lue(s), {stats['liens']} lien(s)"
+                                                   + (f" – problèmes : {'; '.join(stats['erreurs'][:3])}" if stats["erreurs"] else ""))
     return items, status
 
 
@@ -207,7 +214,7 @@ def rpc(name: str, payload: dict):
 
 
 def main():
-    log("lecteur Ouikalendar v8 démarré, vérification des demandes toutes les", POLL_SECONDS, "s")
+    log("lecteur Ouikalendar v9 démarré, vérification des demandes toutes les", POLL_SECONDS, "s")
     connected = False
     while True:
         try:
