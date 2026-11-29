@@ -234,7 +234,15 @@ async function skipassForum(date: string, days: number): Promise<Item[]> {
     .map((m) => ({ url: new URL(m[1], listUrl).href, title: stripHtml(m[2]).trim() }))
     .filter((t) => /ouik|ou!k|forfait|group|grouper|tribu/i.test(t.title));
   const uniq = [...new Map(topics.map((t) => [t.url, t])).values()].slice(0, 6);
-  const pages = await Promise.allSettled(uniq.map(async (t) => extractItems("Skipass", t.url, await get(t.url), date, days)));
+  const pages = await Promise.allSettled(uniq.map(async (t) => {
+    const page = await get(t.url);
+    // dernier message du sujet avant la saison 2026-2027 : ancienne saison, on l'ignore
+    const stamps = [...stripHtml(page).matchAll(/\b\d{1,2}(?:er)? (?:janvier|février|mars|avril|mai|juin|juillet|août|septembre|octobre|novembre|décembre) (20\d\d)\b/gi)]
+      .map((m) => +m[1])
+      .concat([...page.matchAll(/\b\d{1,2}\/\d{1,2}\/(20\d\d)\b/g)].map((m) => +m[1]));
+    if (stamps.length && Math.max(...stamps) < 2026) return [] as Item[];
+    return extractItems("Skipass", t.url, page, date, days);
+  }));
   return pages.flatMap((p) => (p.status === "fulfilled" ? p.value : []));
 }
 
