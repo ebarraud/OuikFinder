@@ -267,7 +267,7 @@ function holiskiDay(iso: string): number | null {
 
 /** Prix à payer par jour dans un texte de fiche (« Prix 38,50 € »). */
 function priceIn(text: string): number | null {
-  const m = text.match(/prix[^0-9]{0,20}(\d{2,3}(?:[.,]\d{1,2})?)\s*€/i) ?? text.match(/(\d{2,3}(?:[.,]\d{1,2})?)\s*€/);
+  const m = text.match(/prix[^0-9€]{0,20}€?\s*(\d{2,3}(?:[.,]\d{1,2})?)/i) ?? text.match(/€\s*(\d{2,3}(?:[.,]\d{1,2})?)/) ?? text.match(/(\d{2,3}(?:[.,]\d{1,2})?)\s*€/);
   return m ? +m[1].replace(",", ".") : null;
 }
 
@@ -472,10 +472,13 @@ Deno.serve(async (req) => {
           "Prix adulte 18-64 ans, plus l'abonnement Holiski de la saison : 29 € (23 € avec un parrain).");
       }
       for (const l of dedup) {
-        if (!l.ouikLink || l.match !== "exacte") continue;
+        if (!l.ouikLink || l.match !== "exacte" || /\bcomplet\b/i.test(l.snippet)) continue;
         const pr = priceIn(l.snippet);
         if (pr == null) continue;
-        add("join", `Rejoindre un groupe Ouik existant (${l.source})`, pr * days, l.ouikLink, l.snippet.slice(0, 120));
+        const places = l.snippet.match(/(\d+)\s*places? disponibles?/i)?.[1];
+        const captain = l.snippet.match(/Capitaine\s+(.+?)\s+Places/i)?.[1];
+        add("join", `Rejoindre le groupe Ouik${captain ? ` de ${captain}` : ""}${places ? ` (${places} place${+places > 1 ? "s" : ""})` : ""}`, pr * days, l.ouikLink,
+          `Trouvé sur ${l.source}. Le prix baisse encore si d'autres rejoignent le groupe.`);
       }
       options.sort((a, b) => a.total - b.total);
 

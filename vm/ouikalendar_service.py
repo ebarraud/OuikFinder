@@ -41,7 +41,7 @@ ANON = os.environ["OUIKFINDER_ANON_KEY"]
 KEY = os.environ["OUIKFINDER_KEY"]
 SITE = "https://www.ouikalendar.fr/"
 POLL_SECONDS = 4
-CACHE_SECONDS = 600
+CACHE_SECONDS = 180
 MOIS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août",
         "septembre", "octobre", "novembre", "décembre"]
 MOIS_COURT = {"janv": 1, "févr": 2, "fevr": 2, "mars": 3, "avr": 4, "mai": 5, "juin": 6, "juil": 7,
@@ -77,6 +77,8 @@ def read_month(year: int, month: int) -> list:
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
         page = browser.new_page(locale="fr-FR", viewport={"width": 1400, "height": 1000})
+        # on note les liens que la page voudrait ouvrir, sans ouvrir de nouvel onglet
+        page.add_init_script("window.__opened = []; window.open = function (u) { window.__opened.push(String(u)); return null; };")
         try:
             page.goto(SITE, wait_until="networkidle", timeout=45000)
             page.locator("h1, h2, h3").filter(has_text=re.compile(r"\b20\d\d\b")).first.wait_for(timeout=15000)
@@ -95,34 +97,40 @@ def read_month(year: int, month: int) -> list:
                 raise RuntimeError(f"mois {target} introuvable sur Ouikalendar")
             page.wait_for_timeout(1500)
 
-            # éléments cliquables dans la grille du calendrier (= les groupes)
-            items = page.locator("[class*='cursor-pointer'], [role='button']").filter(
-                has_not_text=re.compile(r"^\s*\d{1,2}\s*$"))
-            count = min(items.count(), 50)
-            log(f"{target} : {count} éléments à ouvrir")
-            for i in range(count):
-                item = items.nth(i)
+            # les groupes sont des boutons dans les cases du calendrier (texte : capitaine + places)
+            skip = {"Aujourd'hui", "Précédent", "Suivant", "Disponibles", "Nouveau groupe", "Toggle theme"}
+            buttons = page.locator("button:visible")
+            labels = buttons.evaluate_all("els => els.map(e => (e.innerText || '').trim())")
+            idx = [i for i, t in enumerate(labels) if t and t not in skip and not re.fullmatch(r"\d{1,2}", t)]
+            log(f"{target} : {len(idx)} groupe(s) affiché(s)")
+            for i in idx[:60]:
                 try:
-                    label = item.inner_text(timeout=1000).strip()
-                    if not label or label in ("Aujourd'hui", "Précédent", "Suivant", "Disponibles", "Nouveau groupe", "Toggle theme", "Fastfolio", "Streetwise"):
-                        continue
-                    item.click(timeout=2000)
+                    buttons.nth(i).click(timeout=3000)
                     dialog = page.get_by_role("dialog")
-                    dialog.wait_for(timeout=3000)
-                    page.wait_for_timeout(400)
+                    dialog.wait_for(timeout=4000)
+                    page.wait_for_timeout(300)
                     text = dialog.inner_text()
                     if "Capitaine" not in text:
                         page.keyboard.press("Escape")
+                        page.wait_for_timeout(200)
                         continue
-                    hrefs = dialog.locator("a[href]").evaluate_all("els => els.map(e => e.href)")
-                    link = next((h for h in hrefs if "ouik-serrechevalier.ski" in h), None)
+                    # le lien Ouik n'est pas dans la page : il s'ouvre au clic sur « Rejoindre le groupe sur Ouik »
+                    page.evaluate("window.__opened = []")
+                    link = None
+                    join = dialog.get_by_role("button", name=re.compile(r"Rejoindre", re.I))
+                    if join.count():
+                        join.first.click(timeout=3000)
+                        page.wait_for_timeout(400)
+                        opened = page.evaluate("window.__opened || []")
+                        link = next((u for u in opened if "ouik-serrechevalier.ski" in u), None)
                     if not link:
-                        m = OUIK_RE.search(text)
-                        link = m.group(0) if m else None
-                    groups.append({"text": re.sub(r"\s+", " ", text)[:600], "ouikLink": link})
+                        hrefs = dialog.locator("a[href]").evaluate_all("els => els.map(e => e.href)")
+                        link = next((h for h in hrefs if "ouik-serrechevalier.ski" in h), None)
+                    groups.append({"text": re.sub(r"\s+", " ", text)[:600], "ouikLink": link.split("?")[0] if link else None})
                     page.keyboard.press("Escape")
                     page.wait_for_timeout(300)
-                except Exception:
+                except Exception as e:  # noqa: BLE001
+                    log("fiche illisible :", e)
                     try:
                         page.keyboard.press("Escape")
                     except Exception:
@@ -172,7 +180,7 @@ def rpc(name: str, payload: dict):
 
 
 def main():
-    log("lecteur Ouikalendar v6 (sans tunnel) démarré, vérification des demandes toutes les", POLL_SECONDS, "s")
+    log("lecteur Ouikalendar v7 démarré, vérification des demandes toutes les", POLL_SECONDS, "s")
     connected = False
     while True:
         try:
