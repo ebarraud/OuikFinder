@@ -48,7 +48,7 @@
     try { localStorage.setItem("ouikfinder", JSON.stringify({ date, days, skiers })); } catch {}
     $("go").disabled = true;
     $("go").textContent = "Recherche en cours…";
-    notice("Je lis les prix Ouik et je fouille les forums… (jusqu'à 45 s si le module Facebook est actif)");
+    notice("Je lis les prix Ouik et je fouille les forums… (jusqu'à 1 min 30 quand Ouikalendar est lu)");
     try {
       const r = await fetch(`${api}?date=${date}&days=${days}&skiers=${skiers}`, { headers });
       const j = await r.json();
@@ -153,7 +153,7 @@
 
     const s = j.sources || {};
     const lab = { ok: "ok", "non configuré": "pas encore branché", indisponible: "indisponible" };
-    $("sources").textContent = `Sources — Ouik : ${lab[s.ouik] ?? s.ouik} · Skipass : ${lab[s.skipass] ?? s.skipass} · Recherche web : ${lab[s.web] ?? s.web} · Facebook : ${lab[s.facebook] ?? s.facebook}. Mis à jour à ${new Date(j.generatedAt).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}.`;
+    $("sources").textContent = `Sources — Ouik : ${lab[s.ouik] ?? s.ouik} · Skipass : ${lab[s.skipass] ?? s.skipass} · Recherche web : ${lab[s.web] ?? s.web} · Ouikalendar : ${lab[s.ouikalendar] ?? s.ouikalendar}. Mis à jour à ${new Date(j.generatedAt).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}.`;
     $("results").scrollIntoView({ behavior: "smooth", block: "start" });
   }
 
