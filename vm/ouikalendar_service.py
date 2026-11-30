@@ -110,7 +110,7 @@ def read_month(year: int, month: int, wanted: set, stats: dict) -> list:
                 if (!c || !/^\\d{1,2}/.test((c.innerText || '').trim())) return null;
                 return { i, label, day: parseInt(c.innerText.trim(), 10), outside: c.getAttribute('data-outside-cell') === 'true' };
             }).filter(Boolean)""", skip)
-            todo = []
+            todo, seen_keys = [], set()
             for x in info:
                 y, mo = year, month
                 if x["outside"]:
@@ -121,12 +121,13 @@ def read_month(year: int, month: int, wanted: set, stats: dict) -> list:
                     d = date(y, mo, x["day"])
                 except ValueError:
                     continue
-                if d in wanted:
+                # le calendrier affiche parfois deux fois le même groupe : on ne le lit qu'une fois
+                if d in wanted and (d, x["label"]) not in seen_keys:
+                    seen_keys.add((d, x["label"]))
                     todo.append((x["i"], d))
-            stats["vus"] += len(info)
+            uniq = len({(x["day"], x["outside"], x["label"]) for x in info})
+            stats["vus"] += uniq
             stats["jour"] += len(todo)
-            if info and not todo:
-                stats["erreurs"].append("cases lues : " + ", ".join(f"{x['day']}{'*' if x['outside'] else ''}" for x in info[:8]))
             log(f"{target} : {len(info)} groupe(s) dans le mois, {len(todo)} sur tes jours")
             for i, d in todo:
                 try:
