@@ -7,7 +7,7 @@ if %errorlevel% neq 0 (
   powershell -NoProfile -Command "Start-Process '%~f0' -Verb RunAs"
   exit /b
 )
-echo OuikFinder install.bat v10 (29/11/2026)
+echo OuikFinder install.bat v11 (29/11/2026)
 echo Telechargement de la derniere version du script d'installation...
 if exist "%~dp0install.ps1" del /f /q "%~dp0install.ps1"
   powershell -NoProfile -Command "[Net.ServicePointManager]::SecurityProtocol='Tls12'; Invoke-WebRequest 'https://api.github.com/repos/ebarraud/OuikFinder/contents/vm/install.ps1?ref=main' -Headers @{'Accept'='application/vnd.github.raw'; 'Cache-Control'='no-cache'} -UseBasicParsing -OutFile '%~dp0install.ps1'"

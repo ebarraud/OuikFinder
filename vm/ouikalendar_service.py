@@ -209,7 +209,7 @@ def search(day: date, days: int) -> tuple:
         for d in stay:
             for g in (_cache[d][1] if d in _cache else []):
                 items.append({**g, "permalink": SITE, "dates": [g["date"]]})
-    status = "ok (cache)" if cached else (f"ok v10 : {stats['vus']} groupe(s) dans le mois, {stats['jour']} sur tes jours, {stats['lus']} fiche(s) lue(s), {stats['liens']} lien(s)"
+    status = "ok (cache)" if cached else (f"ok v11 : {stats['vus']} groupe(s) dans le mois, {stats['jour']} sur tes jours, {stats['lus']} fiche(s) lue(s), {stats['liens']} lien(s)"
                                                    + (f" – problèmes : {'; '.join(stats['erreurs'][:3])}" if stats["erreurs"] else ""))
     return items, status
 
@@ -240,7 +240,10 @@ def post_report(day: str, items: list):
 
 
 def watch_tick():
-    for w in rpc("vm_watch_dates", {}) or []:
+    dates = rpc("vm_watch_dates", {}) or []
+    log(f"surveillance : {len(dates)} date(s) à relire")
+    for w in dates:
+        busy(f"surveillance {w['ski_date']}")
         try:
             items, status = search(date.fromisoformat(w["ski_date"]), max(1, min(6, int(w["days"]))))
             res = post_report(w["ski_date"], items)
@@ -249,8 +252,37 @@ def watch_tick():
             log("surveillance : erreur", w, e)
 
 
+# ---------- signe de vie et garde-fou ----------
+BUSY = {"what": None, "since": 0.0, "job": None}
+MAX_BUSY = 240  # au-delà, la lecture est considérée bloquée : on redémarre le lecteur
+
+
+def busy(what=None, job=None):
+    BUSY.update(what=what, since=time.time() if what else 0.0, job=job)
+
+
+def heartbeat():
+    """Toutes les 20 s : signale au relais que la VM est en marche, même pendant une longue lecture.
+    Si une lecture dure trop, on clôt la demande et on quitte : start.bat relance le lecteur 30 s plus tard."""
+    while True:
+        time.sleep(20)
+        try:
+            rpc("vm_ping", {})
+        except Exception as e:  # noqa: BLE001
+            log("signe de vie impossible :", e)
+        if BUSY["what"] and time.time() - BUSY["since"] > MAX_BUSY:
+            log(f"lecture bloquée depuis plus de {MAX_BUSY} s ({BUSY['what']}) : redémarrage du lecteur")
+            if BUSY["job"]:
+                try:
+                    rpc("vm_finish_job", {"p_id": BUSY["job"], "p_result": {"status": "VM bloquée, lecteur redémarré", "items": []}})
+                except Exception:  # noqa: BLE001
+                    pass
+            os._exit(3)
+
+
 def main():
-    log("lecteur Ouikalendar v10 démarré, vérification des demandes toutes les", POLL_SECONDS, "s")
+    threading.Thread(target=heartbeat, daemon=True).start()
+    log("lecteur Ouikalendar v11 démarré, vérification des demandes toutes les", POLL_SECONDS, "s")
     connected = False
     last_watch = 0.0
     while True:
@@ -258,12 +290,17 @@ def main():
             hour = time.localtime().tm_hour
             if 7 <= hour < 22 and time.time() - last_watch > WATCH_EVERY:
                 last_watch = time.time()
-                watch_tick()
+                try:
+                    watch_tick()
+                except Exception as e:  # noqa: BLE001
+                    log("surveillance : erreur", e)
+                busy()
             jobs = rpc("vm_take_job", {}) or []
             if not connected:
                 log("relais OK : connecté à Supabase")
                 connected = True
             for job in jobs:
+                busy(f"demande {job['id']} ({job['ski_date']})", job["id"])
                 try:
                     items, status = search(date.fromisoformat(job["ski_date"]), max(1, min(6, int(job["days"]))))
                     log(f"recherche {job['ski_date']} : {len(items)} groupe(s) ({status})")
@@ -272,6 +309,7 @@ def main():
                     log("erreur de lecture :", e)
                     result = {"status": f"erreur : {e}", "items": []}
                 rpc("vm_finish_job", {"p_id": job["id"], "p_result": result})
+                busy()
         except urllib.error.HTTPError as e:
             detail = e.read().decode("utf-8", "replace")[:200]
             log("relais : erreur", e.code, detail)

@@ -2,7 +2,15 @@
   const { api, anonKey, vapidPublic } = window.OUIKFINDER;
   const $ = (id) => document.getElementById(id);
   const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
-  const headers = { Authorization: `Bearer ${anonKey}`, apikey: anonKey };
+  // identifiant anonyme de l'appareil : les groupes ajoutés à la main sont rattachés à lui (privés par défaut)
+  const device = (() => {
+    try {
+      let d = localStorage.getItem("serrecheap-device");
+      if (!d) { d = crypto.randomUUID(); localStorage.setItem("serrecheap-device", d); }
+      return d;
+    } catch { return crypto.randomUUID(); }
+  })();
+  const headers = { Authorization: `Bearer ${anonKey}`, apikey: anonKey, "x-device": device };
   const euro = (n) => (n == null ? "–" : n.toLocaleString("fr-FR", { style: "currency", currency: "EUR" }));
   const fr = (iso, opts = { weekday: "short", day: "numeric", month: "short" }) =>
     new Date(iso + "T12:00:00").toLocaleDateString("fr-FR", opts);
@@ -412,6 +420,17 @@
         const join = n.querySelector(".join"), open = n.querySelector(".open");
         if (jl) join.href = jl; else join.remove();
         if (pl && pl !== jl) open.href = pl; else open.remove();
+        const rm = n.querySelector(".remove");
+        if (l.mine) {
+          rm.addEventListener("click", async () => {
+            rm.disabled = true;
+            try {
+              await fetch(`${api}/unshare`, { method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify({ url: l.ouikLink }) });
+              n.remove();
+              toast("Groupe retiré.", "ok");
+            } catch { rm.disabled = false; toast("Impossible de retirer ce groupe pour l'instant."); }
+          });
+        } else rm.remove();
         return n;
       }));
     }
@@ -489,19 +508,23 @@
     e.preventDefault();
     $("addMsg").textContent = "Ajout…";
     try {
-      const r = await fetch(`${api}/share`, { method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify({ url: $("addUrl").value, date: $("addDate").value || undefined }) });
+      const r = await fetch(`${api}/share`, { method: "POST", headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify({ url: $("addUrl").value, date: $("addDate").value, note: $("addNote").value, public: $("addPublic").checked }) });
       const j = await r.json();
       if (!r.ok) throw new Error(j.error || `erreur ${r.status}`);
-      $("addMsg").textContent = `Lien ajouté${j.skiDate ? ` pour le ${longDate(j.skiDate)}` : ""}. Il apparaîtra dans tes recherches.`;
-      $("addUrl").value = "";
+      $("addMsg").textContent = `Groupe ajouté pour le ${longDate(j.skiDate)}${j.public ? ", visible par tous les utilisateurs" : ", visible seulement sur cet appareil"}. Il apparaîtra dans « Groupes à rejoindre ».`;
+      $("addUrl").value = ""; $("addNote").value = ""; $("addPublic").checked = false;
     } catch (err) {
       $("addMsg").textContent = `Pas ajouté : ${err.message}`;
     }
   });
 
+  // la date du formulaire d'ajout reprend celle de la recherche
+  $("addCard").addEventListener("toggle", () => { if ($("addCard").open && !$("addDate").value && state.date) $("addDate").value = state.date; });
+
   // ---------- retour d'un partage (share.html) ----------
   const qs = new URLSearchParams(location.search);
-  if (qs.get("partage") === "ok") toast("Lien Ouik enregistré. Lance une recherche pour le voir.", "ok");
+  if (qs.get("partage") === "ok") toast("Groupe Ouik ajouté. Lance une recherche à sa date pour le voir.", "ok");
   if (qs.get("partage") === "erreur") toast(`Partage non enregistré : ${qs.get("msg") || "aucun lien Ouik trouvé"}.`);
 
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});

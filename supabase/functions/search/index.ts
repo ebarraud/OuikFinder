@@ -14,7 +14,7 @@ const OUIK = "https://www.ouik-serrechevalier.ski";
 const UA = "OuikFinder/1.0 (usage perso, recherche ponctuelle)";
 const CORS = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, apikey, content-type",
+  "Access-Control-Allow-Headers": "authorization, apikey, content-type, x-device",
   "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
 };
 
@@ -148,6 +148,8 @@ type Item = {
   dates: string[];
   match: string;
   postedAt?: string | null;
+  shared?: boolean; // ajouté à la main (case « Ajouter un groupe » ou menu Partager)
+  mine?: boolean;   // ajouté depuis cet appareil
 };
 
 type Consulted = { group: string; name: string; url: string; status: string; found?: number; detail?: string };
@@ -382,18 +384,30 @@ async function ouikalendar(date: string, days: number): Promise<{ status: string
 }
 
 // ---------- 4. Liens partagés depuis le téléphone ----------
-async function shared(date: string, days: number): Promise<Item[]> {
-  const { data } = await db.from("shared_links").select("*").order("created_at", { ascending: false }).limit(200);
-  return (data ?? []).map((r: any) => {
+// Chaque appareil a un identifiant anonyme (en-tête x-device, créé par l'appli).
+// Un lien ajouté est privé par défaut : seul son appareil le voit, sauf s'il a choisi de le montrer aux autres.
+const deviceOf = (req: Request) => {
+  const d = req.headers.get("x-device") ?? "";
+  return /^[A-Za-z0-9-]{16,64}$/.test(d) ? d : null;
+};
+async function shared(date: string, days: number, device: string | null): Promise<Item[]> {
+  const today = new Date().toISOString().slice(0, 10);
+  let q = db.from("shared_links").select("*").order("created_at", { ascending: false }).limit(300);
+  q = device ? q.or(`public.eq.true,owner.eq.${device}`) : q.eq("public", true);
+  const { data } = await q;
+  return (data ?? []).filter((r: any) => !r.ski_date || r.ski_date >= today).map((r: any) => {
     const dates = r.ski_date ? [r.ski_date] : findDates(r.note ?? "");
+    const mine = !!device && r.owner === device;
     return {
-      source: "Partagé",
+      source: mine ? (r.public ? "Ajouté par toi · visible par tous" : "Ajouté par toi") : "Partagé par un utilisateur",
       page: r.ouik_url,
       ouikLink: r.ouik_url,
-      snippet: r.note ? String(r.note).slice(0, 220) : "Lien partagé depuis ton téléphone",
+      snippet: r.note ? String(r.note).slice(0, 220) : mine ? "Lien de groupe que tu as ajouté" : "Lien de groupe partagé par un autre utilisateur de SerreCheap",
       dates,
       match: matchLevel(dates, date, days),
       postedAt: r.created_at,
+      shared: true,
+      mine,
     };
   }).filter((it) => it.match !== "autre");
 }
@@ -405,7 +419,7 @@ async function shared(date: string, days: number): Promise<Item[]> {
 const OFFER_RE = /\b(reste|restent|il reste|places?|rejoindre|rejoignez|rejoins|se grouper|grouper|on est \d|nous sommes \d|on cherche|je cherche|cherche \d|recherche \d|int[ée]ress[ée]s?|compl[ée]ter|capitaine|lien du groupe|mon groupe|notre groupe|join|spots? left|looking for|anyone|dm me|mp)\b/i;
 function isGroupOffer(it: Item) {
   if (it.ouikLink) return true;
-  if (it.source === "Ouikalendar" || it.source === "Partagé") return true;
+  if (it.source === "Ouikalendar" || it.shared) return true;
   return /grou?pe?|tribu|ouik/i.test(it.snippet) && OFFER_RE.test(it.snippet);
 }
 
@@ -524,13 +538,29 @@ Deno.serve(async (req) => {
 
   try {
     if (req.method === "POST" && path === "/share") {
+      const device = deviceOf(req);
+      if (!device) return json({ error: "appareil non reconnu : recharge l'appli" }, 400);
       const body = await req.json();
-      const link = String(body.url ?? body.text ?? "").match(GROUP_RE)?.[0] ?? String(body.url ?? body.text ?? "").match(ANY_OUIK_RE)?.[0];
-      if (!link) return json({ error: "aucun lien Ouik trouvé dans ce partage" }, 400);
-      const note = String(body.text ?? body.note ?? "").slice(0, 500) || null;
-      const skiDate = /^\d{4}-\d{2}-\d{2}$/.test(body.date ?? "") ? body.date : findDates(note ?? "")[0] ?? null;
-      await db.from("shared_links").upsert({ ouik_url: link, ski_date: skiDate, note }, { onConflict: "ouik_url" });
-      return json({ ok: true, link, skiDate });
+      const raw = String(body.url ?? "") + " " + String(body.text ?? "");
+      const link = cleanOuik(raw.match(/https?:\/\/(?:www\.)?ouik-serrechevalier\.ski\/+group\/[A-Za-z0-9_-]+/i)?.[0] ?? raw.match(ANY_OUIK_RE)?.[0]);
+      if (!link) return json({ error: "aucun lien Ouik trouvé" }, 400);
+      const note = String(body.note ?? body.text ?? "").replace(link, "").trim().slice(0, 500) || null;
+      const skiDate = /^\d{4}-\d{2}-\d{2}$/.test(body.date ?? "") ? body.date : findDates(raw)[0] ?? null;
+      if (body.check) return json({ ok: true, link, skiDate }); // simple vérification (page de partage)
+      if (!skiDate) return json({ error: "indique la date de ski du groupe" }, 400);
+      const { error } = await db.from("shared_links").upsert(
+        { ouik_url: link, ski_date: skiDate, note, owner: device, public: !!body.public },
+        { onConflict: "owner,ouik_url" },
+      );
+      if (error) return json({ error: error.message }, 500);
+      return json({ ok: true, link, skiDate, public: !!body.public });
+    }
+    if (req.method === "POST" && path === "/unshare") {
+      const device = deviceOf(req);
+      const body = await req.json();
+      if (!device) return json({ error: "appareil non reconnu" }, 400);
+      await db.from("shared_links").delete().eq("owner", device).eq("ouik_url", cleanOuik(body.url) ?? "");
+      return json({ ok: true });
     }
 
     if (req.method === "POST" && path === "/watch") {
@@ -580,7 +610,7 @@ Deno.serve(async (req) => {
         skipassForum(date, days),
         braveSearch(date, days),
         url.searchParams.get("vm") === "0" ? Promise.resolve({ status: "en cours (résultat séparé)", items: [] as Item[] }) : ouikalendar(date, days),
-        shared(date, days),
+        shared(date, days, deviceOf(req)),
       ]);
       const val = <T>(p: PromiseSettledResult<T>, d: T) => (p.status === "fulfilled" ? p.value : d);
       const okRes = val(okal, { status: "erreur", items: [] as Item[] });
@@ -633,7 +663,7 @@ Deno.serve(async (req) => {
           status: "ok", detail: `${pub} € la journée adulte` },
         { group: "Groupes à rejoindre", name: "Ouikalendar (lu par ta VM)", url: "https://www.ouikalendar.fr/",
           status: okRes.status, found: okRes.items.length },
-        { group: "Groupes à rejoindre", name: "Liens ajoutés ou partagés depuis ton téléphone", url: "https://ebarraud.github.io/OuikFinder/",
+        { group: "Groupes à rejoindre", name: "Groupes ajoutés à la main (les tiens et ceux que d'autres ont choisi de partager)", url: "https://ebarraud.github.io/OuikFinder/",
           status: "ok", found: nShared },
         ...skp.pages,
         ...(Deno.env.get("BRAVE_API_KEY") ? wb.pages : [{ group: "Recherche web", name: "Brave Search", url: "https://brave.com/search/api/", status: "non configuré" }]),
