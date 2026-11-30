@@ -263,7 +263,9 @@
     const parts = [];
     if (f.lastAt) parts.push(`<b>Groupe Facebook lu ${ago(f.lastAt)}</b> (${f.posts ?? "?"} dernières publications)`);
     else parts.push("<b>Groupe Facebook pas encore lu</b>");
-    parts.push(f.forDate ? `${f.forDate} message${f.forDate > 1 ? "s" : ""} pour ta date${f.forDateLinks ? `, dont ${f.forDateLinks} avec un lien Ouik` : ""}` : "rien pour ta date");
+    const n = (k, l) => `${k} message${k > 1 ? "s" : ""}${l ? ` (dont ${l} avec un lien Ouik)` : ""}`;
+    parts.push(f.forDate ? `${n(f.forDate, f.forDateLinks)} pour le jour même` : "aucun message pour le jour même");
+    if (f.near) parts.push(`${n(f.near, f.nearLinks)} pour un jour proche (± 3 jours)`);
     if (f.skippedAt) parts.push(`lecture ${at(f.skippedAt)} sautée (personne ne cherchait)`);
     if (f.next) parts.push(`prochaine lecture ${at(f.next.at)}${f.next.always ? "" : " si quelqu'un cherche d'ici là"}`);
     const stale = !f.lastAt || Date.now() - Date.parse(f.lastAt) > 26 * 3600e3;

@@ -483,7 +483,12 @@ async function facebook(date: string, days: number): Promise<{ items: Item[]; co
     state: {
       lastAt: info?.at ?? null, posts: info?.posts ?? null, links: info?.links ?? null,
       skippedAt: skipped && (!info?.at || skipped.value > info.at) ? skipped.value : null,
-      next: fbNextSlot(), forDate: found.length, forDateLinks: found.filter((i) => i.ouikLink).length,
+      next: fbNextSlot(),
+      // messages pour la date exacte, et pour une date proche (± 3 jours), séparément
+      forDate: found.filter((i) => i.match === "exacte").length,
+      forDateLinks: found.filter((i) => i.match === "exacte" && i.ouikLink).length,
+      near: found.filter((i) => i.match === "proche").length,
+      nearLinks: found.filter((i) => i.match === "proche" && i.ouikLink).length,
     },
     consulted: { group: "Groupes à rejoindre", name: "Groupe Facebook « Ouik Serre Chevalier » (public, lu sans compte)", url: FB_GROUP,
       status: info ? "ok" : "pas encore lu", found: found.length,
