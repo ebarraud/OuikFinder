@@ -429,7 +429,7 @@
       box.replaceChildren(e);
     } else {
       const tpl = $("linkTpl");
-      box.replaceChildren(...(ouik.pending ? [el("div", "skel", "Groupes Ouik en cours de lecture…")] : []), ...links.map((l) => {
+      const nodes = links.map((l) => {
         const n = tpl.content.firstElementChild.cloneNode(true);
         if (l.ouikLink && ouik.fresh.has(l.ouikLink)) n.classList.add("fresh");
         const b = n.querySelector(".badge");
@@ -464,7 +464,20 @@
           });
         } else rm.remove();
         return n;
-      }));
+      });
+      // messages d'autres jours du même mois : repliés, pour ne pas les confondre avec ta date
+      const main = nodes.filter((_, i) => links[i].match !== "même mois");
+      const other = nodes.filter((_, i) => links[i].match === "même mois");
+      const more = [];
+      if (other.length) {
+        const d = el("details", "more");
+        d.append(el("summary", "", `${other.length} autre${other.length > 1 ? "s" : ""} message${other.length > 1 ? "s" : ""} du même mois, pour d'autres dates`));
+        d.append(...other);
+        more.push(d);
+      }
+      if (!main.length && !ouik.pending) main.push(el("p", "hint", "Aucun groupe pour ta date ni pour les jours proches."));
+      box.replaceChildren(...(ouik.pending ? [el("div", "skel", "Groupes Ouik en cours de lecture…")] : []), ...main, ...more);
+      $("linkCount").textContent = links.length - other.length;
     }
 
     // calendrier ±7 jours

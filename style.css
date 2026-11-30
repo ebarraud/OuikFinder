@@ -205,3 +205,6 @@ button.opt-go.on { background: var(--good-bg); color: var(--good); border-color:
 .fbstate b { font-weight: 700; }
 .fbstate.warn { background: #fff4e0; color: #7a4b00; }
 @media (prefers-color-scheme: dark) { .fbstate { background: #1d2b45; color: #c9dbff; } .fbstate.warn { background: #3a2a10; color: #ffd79a; } }
+
+details.more { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 8px; }
+details.more > summary { cursor: pointer; font-size: .85rem; color: var(--muted); padding: 6px 0; }
