@@ -40,7 +40,7 @@ Fichiers dans `web/` (aucune compilation, JavaScript natif).
 | `style.css` | Styles (thème clair/sombre automatique). Chargé avec `?v=N`. |
 | `config.js` | `api` (URL du relais), `anonKey` (clé publique Supabase, rôle anon), `vapidPublic` (clé publique des notifications). |
 | `sw.js` | Service worker : cache « réseau d'abord » (nom `serrecheap-vN`), réception des notifications (`push`) et ouverture du lien au clic (`notificationclick`). |
-| `share.html` | Cible du menu « Partager » d'Android (`share_target` du manifeste) et du raccourci iPhone : extrait le lien Ouik et l'envoie à `POST /search/share`. |
+| `share.html` | Cible du menu « Partager » d'Android (`share_target` du manifeste) et du raccourci iPhone : repère le lien Ouik et la date dans le message, puis affiche un petit formulaire (date, note, « montrer aux autres ») avant d'enregistrer. |
 | `manifest.webmanifest` | Nom « SerreCheap », icônes, `share_target`. |
 
 ### Déroulé d'une recherche (`app.js`)
@@ -56,7 +56,9 @@ Fichiers dans `web/` (aucune compilation, JavaScript natif).
    - **Pour payer encore moins** :
      1. groupes `join` (assez de places) dont le prix complet est sous la vedette : seuil `need` = plus petite taille dont le prix est sous la vedette, skieurs manquants, jauge 8 cases, boutons « Rejoindre » et « Surveiller » ;
      2. options non disponibles moins chères que la vedette (`ouik` à créer, `ouik8`).
-3. Une nouvelle recherche invalide la précédente (`searchId`) pour qu'un résultat Ouikalendar en retard ne s'affiche pas sur la mauvaise date.
+3. En tête de « Groupes à rejoindre », un encadré bleu indique l'état de la lecture Facebook (champ `facebook` de la réponse : dernière lecture, nombre de messages pour la date, lecture sautée faute de recherche, prochaine lecture et si elle est conditionnelle). Il passe en orange si la dernière lecture date de plus de 26 h.
+3 bis. Pendant la lecture Ouikalendar : barre jaune fixe sous l'en-tête (« Recherche des groupes Ouik… N s », barre de progression), étiquette « Meilleur prix provisoire » sur la carte du haut, lignes grisées animées dans « Pour payer encore moins » et « Groupes à rejoindre ». À l'arrivée : barre verte « N groupe(s) trouvé(s) » avec bouton « Voir ↓ » (ou grise « aucun groupe », orange en cas d'erreur, masquées après quelques secondes), étiquette « Meilleur prix confirmé », bandeau « Nouveau : groupe de X, −Y € » et effet visuel si un groupe fait baisser le meilleur prix, groupes nouveaux surlignés quelques secondes.
+4. Une nouvelle recherche invalide la précédente (`searchId`) pour qu'un résultat Ouikalendar en retard ne s'affiche pas sur la mauvaise date.
 
 ### Surveillance côté appli
 - « Surveiller » : demande la permission de notification, abonne le navigateur (`pushManager.subscribe` avec `vapidPublic`), puis `POST {api}/watch`. Les groupes surveillés sont gardés dans `localStorage["serrecheap-watch"]` et affichés dans la carte « Groupes surveillés » (boutons Ouvrir / Arrêter → `POST {api}/unwatch`).
@@ -72,13 +74,14 @@ Code : `supabase/functions/search/index.ts` (Deno/TypeScript). Dépendances : `n
 
 ### Routes
 
-Toutes les routes demandent les en-têtes `Authorization: Bearer <anonKey>` et `apikey: <anonKey>`.
+Toutes les routes demandent les en-têtes `Authorization: Bearer <anonKey>` et `apikey: <anonKey>`. L'appli envoie aussi `x-device` : identifiant anonyme de l'appareil (créé au premier lancement, gardé dans `localStorage["serrecheap-device"]`), qui sert à rattacher les groupes ajoutés à la main.
 
 | Route | Entrée | Sortie |
 |---|---|---|
 | `GET /search` | `date=AAAA-MM-JJ`, `days` (1-6), `skiers` (1-20), `vm=0` (optionnel : ne pas attendre Ouikalendar) | `{query, options, consulted, prices, links, sources, generatedAt}` |
-| `GET /search/vm` | `date`, `days`, `skiers` (facultatif) | `{status, links, options}` (Ouikalendar seul) |
-| `POST /search/share` | `{url ou text, date?, note?}` | `{ok, link, skiDate}` ; enregistre dans `shared_links` (date trouvée dans le texte si absente) |
+| `GET /search/vm` | `date`, `days`, `skiers` (facultatif) | `{status, links, options, removed}` (Ouikalendar seul) |
+| `POST /search/share` | en-tête `x-device` ; `{url ou text, date, note?, public?, check?}` | `{ok, link, skiDate, public}` ; enregistre dans `shared_links` au nom de l'appareil (date obligatoire, sinon cherchée dans le texte). `check: true` = repère seulement le lien et la date sans rien enregistrer (page de partage). |
+| `POST /search/unshare` | en-tête `x-device` ; `{url}` | `{ok}` ; supprime un groupe ajouté par cet appareil |
 | `POST /search/watch` | `{sub, date, days, skiers, holiskiPass, ouikLink, captain}` | `{ok, id, pushed}` ; crée/réactive la surveillance (unique par navigateur + groupe) et envoie « Surveillance activée » |
 | `POST /search/unwatch` | `{endpoint, ouikLink}` | `{ok}` ; `active = false` |
 | `POST /search/watch-report` | `{key, date, items}` (appelé par la VM ; `key` = clé de la VM, vérifiée par sha256) | `{watches, sent}` |
@@ -92,6 +95,14 @@ Toutes les routes demandent les en-têtes `Authorization: Bearer <anonKey>` et `
 - `prices` : `{ok, error, publicDay, yourSize, needMore, groupSizes[{persons, perDay, total}], nearby[{date, price}], cheapestNearby, organizeUrl}`.
 - `links[]` : groupes à rejoindre `{source, page, ouikLink, snippet, dates, match}` ; `match` ∈ `exacte`, `proche` (≤ 3 jours), `même mois`, `inconnue`. Filtre `isGroupOffer` : on ne garde qu'un lien de groupe Ouik, une fiche Ouikalendar, un lien partagé, ou un message qui propose/cherche vraiment un groupe (mots « places », « rejoindre », « on est 3 », « je cherche »…). Les articles qui parlent seulement de Ouik sont écartés.
 - `consulted[]` : toutes les sources interrogées `{group, name, url, status, found?, detail?}`.
+
+### Vérification des groupes sur Ouik
+Chaque groupe trouvé (Ouikalendar, ajouté à la main, forums) est vérifié sur l'API publique de Ouik, celle qu'utilise la page du groupe : `GET https://www.ouik-serrechevalier.ski/api/orders/{ord_…}`.
+- **404** → le groupe a été annulé par l'organisateur : il est retiré des résultats (même s'il reste affiché sur Ouikalendar).
+- `status` différent de `confirmed`, ou `dueDate` dépassée → plus rejoignable : retiré.
+- Sinon on utilise l'état réel : `nbPerson` (inscrits), `price` (prix actuel par personne et par jour, en centimes), `start` et `range` (date et durée), `dueDate` (date limite pour rejoindre), prénom + initiale du capitaine. Les noms des autres participants ne sont ni lus ni stockés.
+- Résultat gardé 2 min. Si Ouik ne répond pas, le groupe est gardé avec les infos de Ouikalendar.
+- La surveillance utilise aussi cette API : notification « a été annulé » et arrêt de la surveillance si le groupe disparaît de Ouik.
 
 ### Détails
 - Prix Ouik : un appel par taille (4 à 8) à partir de `date − 7 jours` (ou demain), cache 10 min dans la fonction, seconde tentative si Ouik ne répond pas en 20 s.
@@ -107,7 +118,7 @@ Fichiers dans `vm/`.
 | Fichier | Rôle |
 |---|---|
 | `install.bat` | Demande les droits administrateur, télécharge la **dernière** version de `install.ps1` via l'API GitHub (pas de cache), la lance. |
-| `install.ps1` | Installeur en 8 étapes, affiche sa version (`$Version`, actuelle : **v10 – 29/11/2026 16h00**). |
+| `install.ps1` | Installeur en 8 étapes, affiche sa version (`$Version`, actuelle : **v11b – 30/11/2026 09h15**). |
 | `ouikalendar_service.py` | Le lecteur (boucle infinie). |
 | `start.bat` | Lancé par la tâche planifiée : relance le lecteur 30 s après un arrêt, sortie dans `service.log`. |
 | `config.env.example` | Modèle de `config.env` (`OUIKFINDER_KEY`, `OUIKFINDER_ANON_KEY`). `config.env` n'est jamais dans le dépôt. |
@@ -118,6 +129,8 @@ L'installeur arrête d'abord l'ancienne version (tâche, processus Python, cloud
 
 ### Fonctionnement de `ouikalendar_service.py`
 - **Boucle** : toutes les 4 s, `vm_take_job` (RPC Supabase, HTTPS sortant). Chaque appel met aussi à jour `vm_seen`.
+- **Signe de vie** : un fil séparé appelle `vm_ping` toutes les 20 s, même pendant une lecture, pour que l'appli n'affiche pas « VM éteinte » à tort.
+- **Garde-fou** : si une lecture (demande ou surveillance) dure plus de 240 s, la demande est close avec « VM bloquée, lecteur redémarré » et le lecteur s'arrête ; `start.bat` le relance 30 s plus tard.
 - **Lecture d'une date** (`search` → `read_month`) :
   1. Chromium invisible (1400×1000, fr-FR), images et polices bloquées ; `window.open` est remplacé pour **noter** les liens au lieu d'ouvrir un onglet.
   2. Ouvre https://www.ouikalendar.fr/, avance avec « Suivant/Précédent » jusqu'au bon mois (titre « décembre 2026 »).
@@ -153,7 +166,7 @@ Voir [`supabase/schema.sql`](../supabase/schema.sql) (script complet et comment�
 | Table | Rôle |
 |---|---|
 | `app_config` | Réglages : `fb_key_sha256` (empreinte de la clé VM), `vm_seen`, `vapid_public`, `vapid_private`. |
-| `shared_links` | Liens Ouik partagés depuis le téléphone. |
+| `shared_links` | Groupes ajoutés à la main, rattachés à l'appareil (`owner`), privés sauf si `public`. Masqués après leur date. |
 | `vm_jobs` | File des lectures Ouikalendar (supprimées au bout d'un jour ; une demande non prise en 2 min est ignorée). |
 | `watches` | Groupes surveillés. |
 
@@ -170,8 +183,8 @@ RLS activé partout sans politique : seul le relais (rôle service) lit et écri
 | Ouikalendar | Lu par la VM (navigateur invisible) | Site d'un particulier, aucune API, pas de lien direct vers une date. |
 | Forum Skipass | Page des sujets de Serre Chevalier, sujets « ouik / forfait / groupe » (6 max) | Sujets dont le dernier message date d'avant 2026 ignorés. |
 | Recherche web | API Brave Search (secret `BRAVE_API_KEY`), 3 requêtes, 8 pages lues max | Facebook exclu. |
-| Liens partagés | Table `shared_links` | Partage Android, raccourci iPhone, case « Ajouter un lien ». |
-| Facebook | **Non lu** | Abandonné : Facebook bloque les navigateurs pilotés (double authentification). |
+| Groupes ajoutés à la main | Table `shared_links` | Partage Android, raccourci iPhone, formulaire « Ajouter un groupe Ouik reçu par message ». Chaque appareil voit les siens + ceux que d'autres ont choisi de montrer à tous. |
+| Groupe Facebook « Ouik Serre Chevalier » (public, 12,7 K membres) | Lu **sans compte**, comme un visiteur, par l'outil Apify `apify/facebook-groups-scraper` (clé `apify_token` dans `app_config`). Planification pg_cron : jeudi, vendredi, samedi à 7h, 13h, 17h, 18h, 19h, 20h, 21h, 22h ; les autres jours à 8h et 18h (heure de Paris l'hiver ; décalé d'1 h l'été). **Lectures adaptées à l'activité** : les créneaux 7h, 8h, 13h et 18h ont toujours lieu ; les autres sont sautés si personne n'a cherché depuis 3 h (table `search_log` : date cherchée + heure, rien sur l'appareil, gardée 30 jours) et qu'aucun groupe surveillé ne skie dans les 3 jours. `fb_refresh_call()` → `POST /search/fb-refresh` (clé `cron_secret`) → 6 dernières publications → table `fb_posts` (liens Ouik, dates repérées). Coût ≈ 0,03 $ par lecture, dans les 5 $ gratuits mensuels d'Apify. | Les liens Ouik trouvés sont vérifiés sur Ouik comme les autres ; les messages datés sans lien (« on est 4 pour le 20 janvier ») apparaissent dans « Groupes à rejoindre » avec « Voir le message ». Lecture sans compte : jugée conforme aux conditions de Meta par la justice américaine (Meta c. Bright Data, 2024). |
 
 ---
 
@@ -245,7 +258,7 @@ Journaux : `C:\OuikFinder\vm\service.log` (VM) ; Supabase → Edge Functions →
 - La capacité d'un groupe est supposée être 8 places.
 - La grille Holiski est figée au 29/11/2026, le tarif parrain (23 €) n'est pas proposé.
 - Au-delà de 5 jours, le prix Ouik est extrapolé (Ouik vend jusqu'à 5 jours : il faut 2 groupes).
-- Le groupe Facebook n'est pas lu automatiquement.
+- Le groupe Facebook est lu par un service externe (Apify) : s'il change ou si Facebook le bloque, la source « Facebook » de « Sites consultés » le montrera (date de dernière lecture). Les liens mis seulement en commentaire ne sont pas lus.
 - La surveillance dépend de la VM : VM éteinte = pas de relecture (le rappel de la veille n'est envoyé que lors d'une relecture entre 18h et 22h).
 
 ---
@@ -259,4 +272,9 @@ Journaux : `C:\OuikFinder\vm\service.log` (VM) ; Supabase → Edge Functions →
 | 29/11/2026 | appli | Nouveau nom **SerreCheap**, nouvelle interface, « Disponible tout de suite » / « Pour payer encore moins », sites consultés. |
 | 29/11/2026 | lecteur v7-v9b | Lecture des vrais boutons de groupe, lien Ouik récupéré au clic, prix « €35,40 », seulement les jours demandés, seconde tentative, pas de cache si lecture incomplète, diagnostic dans le statut. |
 | 29/11/2026 | appli | Ouikalendar chargé à part (résultats en 3-5 s). |
+| 29/11/2026 | appli | Groupes Ouik plus visibles : prix provisoire/confirmé, barre de suivi fixe, emplacements en attente, mise en avant des groupes trouvés. |
+| 30/11/2026 | relais | Groupe Facebook public lu sans compte via Apify (pg_cron, plus souvent du jeudi au samedi), publications dans la table `fb_posts`. |
+| 30/11/2026 | relais | Chaque groupe est vérifié sur l'API Ouik (`/api/orders/…`) : groupes annulés écartés, nombre réel d'inscrits, prix et date limite ; les groupes ajoutés à la main deviennent comparables et surveillables. |
+| 30/11/2026 | lecteur v11b | Surveillance réparée (`vm_watch_dates` : colonne « ski_date » ambiguë, la relecture n'avait jamais tourné), groupes affichés en double par le calendrier lus une seule fois, restes de la version v12 (supervision, collecte Facebook) supprimés à l'installation. |
+| 30/11/2026 | lecteur v11 + appli | Signe de vie de la VM et redémarrage automatique si une lecture se bloque. Groupes ajoutés à la main privés par défaut (par appareil), option « montrer aux autres », bouton Retirer, formulaire plus explicite. |
 | 29/11/2026 | lecteur v10 | Prix d'un groupe selon son remplissage, seuil face à Holiski / prix public, abonnement Holiski, groupes de moins de 4 traités à part, surveillance avec notifications (relecture toutes les 2 h, rappel la veille). |

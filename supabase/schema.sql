@@ -5,7 +5,7 @@
 -- Règle de sécurité : toutes les tables ont RLS activé SANS politique.
 --   → le rôle « anon » (clé publique de l'appli) ne peut rien lire ni écrire directement ;
 --   → seul le relais (Edge Function « search », rôle service) y accède ;
---   → la VM passe uniquement par les 3 fonctions SECURITY DEFINER ci-dessous,
+--   → la VM passe uniquement par les 4 fonctions SECURITY DEFINER ci-dessous,
 --     protégées par sa clé (OUIKFINDER_KEY), dont seule l'empreinte sha256 est stockée.
 
 create extension if not exists pgcrypto with schema extensions;
@@ -16,6 +16,10 @@ create extension if not exists pgcrypto with schema extensions;
 --   vm_seen        dernier passage de la VM (mis à jour à chaque vm_take_job, toutes les ~4 s)
 --   vapid_public   clé publique VAPID des notifications (la même est dans web/config.js)
 --   vapid_private  clé privée VAPID (ne JAMAIS la mettre dans le dépôt)
+--   apify_token    clé API Apify (lecture du groupe Facebook)
+--   anon_key       clé publique Supabase, utilisée par la planification pg_cron
+--   cron_secret    secret partagé entre pg_cron et la route /search/fb-refresh
+--   fb_last        date et résultat de la dernière lecture Facebook
 create table if not exists public.app_config (
   key        text primary key,
   value      text not null,
@@ -23,15 +27,20 @@ create table if not exists public.app_config (
 );
 alter table public.app_config enable row level security;
 
--- Liens Ouik partagés depuis le téléphone (menu Partager ou case « Ajouter un lien ») ------
+-- Groupes Ouik ajoutés à la main (menu Partager ou « Ajouter un groupe Ouik reçu par message ») --
+-- owner  : identifiant anonyme de l'appareil qui l'a ajouté (créé par l'appli, en-tête x-device)
+-- public : false = visible seulement par cet appareil ; true = montré à tous les utilisateurs
 create table if not exists public.shared_links (
   id         bigint generated always as identity primary key,
-  ouik_url   text not null unique,
+  ouik_url   text not null,
   ski_date   date,
   note       text,
   source     text not null default 'partage',
+  owner      text,
+  public     boolean not null default false,
   created_at timestamptz not null default now()
 );
+create unique index if not exists shared_links_owner_url on public.shared_links (owner, ouik_url);
 alter table public.shared_links enable row level security;
 
 -- File de demandes de lecture Ouikalendar pour la VM ----------------------------------------
@@ -69,6 +78,43 @@ create table if not exists public.watches (
 );
 alter table public.watches enable row level security;
 
+-- Publications du groupe Facebook public « Ouik Serre Chevalier » (lues sans compte via Apify) ----
+create table if not exists public.fb_posts (
+  id          text primary key,
+  url         text,
+  posted_at   timestamptz,
+  text        text,
+  ouik_links  text[] not null default '{}',
+  dates       date[] not null default '{}',
+  fetched_at  timestamptz not null default now()
+);
+alter table public.fb_posts enable row level security;
+
+-- Planification de la lecture Facebook (clés lues dans app_config : anon_key, cron_secret ; apify_token pour le relais)
+create extension if not exists pg_cron;
+create extension if not exists pg_net;
+create or replace function public.fb_refresh_call() returns void language sql security definer set search_path to 'public' as $f$
+  select net.http_post(
+    url := 'https://bjuiovhcxanjivjdcmkt.supabase.co/functions/v1/search/fb-refresh',
+    headers := jsonb_build_object('Content-Type', 'application/json',
+      'Authorization', 'Bearer ' || (select value from app_config where key = 'anon_key'),
+      'apikey', (select value from app_config where key = 'anon_key')),
+    body := jsonb_build_object('key', (select value from app_config where key = 'cron_secret')),
+    timeout_milliseconds := 150000);
+$f$;
+revoke all on function public.fb_refresh_call() from public, anon, authenticated;
+-- select cron.schedule('serrecheap-facebook-weekend', '5 6,12,16,17,18,19,20,21 * * 4,5,6', 'select public.fb_refresh_call()');
+-- select cron.schedule('serrecheap-facebook-semaine', '5 7,17 * * 0,1,2,3', 'select public.fb_refresh_call()');
+
+-- Trace minimale des recherches (date cherchée + heure) : sert à sauter les lectures Facebook inutiles (30 jours)
+create table if not exists public.search_log (
+  id        bigint generated always as identity primary key,
+  ski_date  date not null,
+  at        timestamptz not null default now()
+);
+create index if not exists search_log_at on public.search_log (at);
+alter table public.search_log enable row level security;
+
 -- Fonctions appelées par la VM (HTTPS sortant uniquement, clé vérifiée par empreinte) -------
 create or replace function public.vm_take_job(p_key text)
 returns table(id bigint, ski_date date, days int)
@@ -102,16 +148,32 @@ end $$;
 create or replace function public.vm_watch_dates(p_key text)
 returns table(ski_date date, days int)
 language plpgsql security definer set search_path to 'public', 'extensions' as $$
+#variable_conflict use_column  -- les colonnes de sortie portent le même nom que celles de watches
 begin
   if encode(extensions.digest(p_key, 'sha256'), 'hex') is distinct from
      (select value from app_config where key = 'fb_key_sha256') then
     raise exception 'cle invalide';
   end if;
-  update watches set active = false where active and ski_date < (now() at time zone 'Europe/Paris')::date;
+  update watches w set active = false where w.active and w.ski_date < (now() at time zone 'Europe/Paris')::date;
   return query select w.ski_date, max(w.days)::int from watches w where w.active group by w.ski_date order by 1;
 end $$;
 
+-- signe de vie de la VM (toutes les 20 s, même pendant une lecture)
+create or replace function public.vm_ping(p_key text)
+returns void
+language plpgsql security definer set search_path to 'public', 'extensions' as $$
+begin
+  if encode(extensions.digest(p_key, 'sha256'), 'hex') is distinct from
+     (select value from app_config where key = 'fb_key_sha256') then
+    raise exception 'cle invalide';
+  end if;
+  insert into app_config(key, value, updated_at) values ('vm_seen', now()::text, now())
+    on conflict (key) do update set value = excluded.value, updated_at = now();
+end $$;
+
 revoke all on function public.vm_take_job(text) from public;
+revoke all on function public.vm_ping(text) from public;
+grant execute on function public.vm_ping(text) to anon;
 revoke all on function public.vm_finish_job(text, bigint, jsonb) from public;
 revoke all on function public.vm_watch_dates(text) from public;
 grant execute on function public.vm_take_job(text) to anon;

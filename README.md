@@ -18,7 +18,7 @@ Appli web installable (PWA) qui trouve **le forfait de ski le moins cher à Serr
      - rejoindre un groupe existant et attendre qu'il grossisse (prix maintenant, prix s'il est complet à 8, seuil où il passe devant, jauge des places) ;
      - créer un groupe Ouik et trouver des skieurs.
    - **Autres options disponibles tout de suite**.
-   - **Groupes à rejoindre** trouvés (Ouikalendar, forums, web, liens partagés).
+   - **Groupes à rejoindre** trouvés (Ouikalendar, forums, web, groupes ajoutés à la main).
    - **Ouik autour de ta date** (±7 jours, touche un jour pour relancer), **Ouik selon la taille du groupe**, **Sites consultés** (tout ce qui a été interrogé, avec le résultat).
 3. **Ouikalendar** est lu ensuite par la VM du bureau (≈ 15 à 60 s) : un bandeau indique la lecture en cours, et les groupes s'ajoutent à l'écran dès qu'ils arrivent.
 4. **Surveiller** (bouton à côté d'un groupe à faire grossir) : l'appli t'envoie une notification
@@ -45,7 +45,7 @@ Appli web installable (PWA) qui trouve **le forfait de ski le moins cher à Serr
 
 ## Installer l'appli sur le téléphone
 
-- **Android (Chrome)** : ouvre l'adresse → menu ⋮ → « Installer l'application ». SerreCheap apparaît alors dans le menu « Partager » : partager un message qui contient un lien Ouik l'enregistre.
+- **Android (Chrome)** : ouvre l'adresse → menu ⋮ → « Installer l'application ». SerreCheap apparaît alors dans le menu « Partager » : partager un message qui contient un lien Ouik ouvre le formulaire d'ajout.
 - **iPhone (Safari)** : ouvre l'adresse → Partager → « Sur l'écran d'accueil ». **Les notifications ne marchent que si l'appli est ouverte depuis l'icône de l'écran d'accueil** (iOS 16.4 ou plus).
   Pour partager un lien depuis une autre appli : appli **Raccourcis** → nouveau raccourci → « Afficher dans la feuille de partage » (types : URL, texte) → « Encoder en URL » l'entrée → « Ouvrir les URL » avec `https://ebarraud.github.io/OuikFinder/share.html?text=` suivi du résultat. Nomme-le « SerreCheap ».
 - **Mise à jour** : fermer complètement l'appli puis la rouvrir (le service worker charge la nouvelle version).
@@ -65,6 +65,7 @@ Relais Supabase – Edge Function « search » (projet ouik-serre-che)
    ├─ Grille Holiski (codée)
    ├─ Forum Skipass Serre Chevalier
    ├─ Recherche web Brave (secret BRAVE_API_KEY)
+   ├─ Groupe Facebook public, lu sans compte via Apify (pg_cron → table fb_posts)
    ├─ Liens partagés (table shared_links)
    ├─ Ouikalendar → dépose une demande dans vm_jobs et attend la VM (2 min max)
    └─ Notifications Web Push (clés VAPID dans app_config)
@@ -90,9 +91,9 @@ Le relais ne tourne que pendant une requête. La seule tâche périodique est ce
 ## Installer / mettre à jour le lecteur sur la VM
 
 1. Mets `install.bat` et ton `config.env` (modèle : `vm/config.env.example`) dans un même dossier sur la VM.
-2. Double-clic sur `install.bat`, accepte la demande d'administrateur. Il télécharge toujours la dernière version de l'installeur depuis GitHub et affiche sa version (actuelle : **v10 – 29/11/2026 16h00**).
+2. Double-clic sur `install.bat`, accepte la demande d'administrateur. Il télécharge toujours la dernière version de l'installeur depuis GitHub et affiche sa version (actuelle : **v11b – 30/11/2026 09h15**).
 3. Il installe Python 3.12, Playwright et Chromium, copie le module dans `C:\OuikFinder\vm`, crée la tâche planifiée « OuikFinder » au démarrage (demande ton mot de passe Windows), lance le service et attend « relais OK ».
 
 Journal : `C:\OuikFinder\vm\service.log`. Détails et dépannage : [docs/technique.md](docs/technique.md#4-lecteur-ouikalendar-vm-windows).
 
-Le groupe Facebook « OUIK Serre Chevalier » **n'est pas lu** (Facebook bloque les navigateurs pilotés et la double authentification) : pour un lien vu sur Facebook, utilise « Partager » vers SerreCheap ou la case « Ajouter un lien ».
+Le groupe Facebook public « Ouik Serre Chevalier » est **lu automatiquement, sans compte** (service Apify, plus souvent du jeudi au samedi). Pour un lien reçu ailleurs (WhatsApp, SMS, autre groupe), utilise « Partager » vers SerreCheap ou « Ajouter un groupe Ouik reçu par message ». Ces groupes sont **privés par défaut** (visibles seulement sur ton appareil) ; tu peux choisir de les montrer à tous.

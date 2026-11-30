@@ -15,7 +15,7 @@ const MAX_OUIK_GROUP = 8;
 const UA = "OuikFinder/1.0 (usage perso, recherche ponctuelle)";
 const CORS = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, apikey, content-type",
+  "Access-Control-Allow-Headers": "authorization, apikey, content-type, x-device",
   "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
 };
 
@@ -149,6 +149,9 @@ type Item = {
   dates: string[];
   match: string;
   postedAt?: string | null;
+  shared?: boolean; // ajouté à la main (case « Ajouter un groupe » ou menu Partager)
+  order?: Order;    // état réel du groupe lu sur Ouik
+  mine?: boolean;   // ajouté depuis cet appareil
 };
 
 type Consulted = { group: string; name: string; url: string; status: string; found?: number; detail?: string };
@@ -383,20 +386,110 @@ async function ouikalendar(date: string, days: number): Promise<{ status: string
 }
 
 // ---------- 4. Liens partagés depuis le téléphone ----------
-async function shared(date: string, days: number): Promise<Item[]> {
-  const { data } = await db.from("shared_links").select("*").order("created_at", { ascending: false }).limit(200);
-  return (data ?? []).map((r: any) => {
+// Chaque appareil a un identifiant anonyme (en-tête x-device, créé par l'appli).
+// Un lien ajouté est privé par défaut : seul son appareil le voit, sauf s'il a choisi de le montrer aux autres.
+const deviceOf = (req: Request) => {
+  const d = req.headers.get("x-device") ?? "";
+  return /^[A-Za-z0-9-]{16,64}$/.test(d) ? d : null;
+};
+async function shared(date: string, days: number, device: string | null): Promise<Item[]> {
+  const today = new Date().toISOString().slice(0, 10);
+  let q = db.from("shared_links").select("*").order("created_at", { ascending: false }).limit(300);
+  q = device ? q.or(`public.eq.true,owner.eq.${device}`) : q.eq("public", true);
+  const { data } = await q;
+  return (data ?? []).filter((r: any) => !r.ski_date || r.ski_date >= today).map((r: any) => {
     const dates = r.ski_date ? [r.ski_date] : findDates(r.note ?? "");
+    const mine = !!device && r.owner === device;
     return {
-      source: "Partagé",
+      source: mine ? (r.public ? "Ajouté par toi · visible par tous" : "Ajouté par toi") : "Partagé par un utilisateur",
       page: r.ouik_url,
       ouikLink: r.ouik_url,
-      snippet: r.note ? String(r.note).slice(0, 220) : "Lien partagé depuis ton téléphone",
+      snippet: r.note ? String(r.note).slice(0, 220) : mine ? "Lien de groupe que tu as ajouté" : "Lien de groupe partagé par un autre utilisateur de SerreCheap",
       dates,
       match: matchLevel(dates, date, days),
       postedAt: r.created_at,
+      shared: true,
+      mine,
     };
   }).filter((it) => it.match !== "autre");
+}
+
+// ---------- 5. Groupe Facebook public « Ouik Serre Chevalier » ----------
+// Lu sans compte Facebook (comme un visiteur) par l'outil Apify « facebook-groups-scraper » : jeudi, vendredi, samedi
+// à 7h, 13h, 17h, 18h, 19h, 20h, 21h, 22h, les autres jours à 8h et 18h (créneaux hors 7h/8h/13h/18h sautés sans activité) (pg_cron → fb_refresh_call() → POST /search/fb-refresh). Les publications sont gardées dans la table fb_posts.
+const FB_GROUP = "https://www.facebook.com/groups/484792575772143/";
+async function fbRefresh(limit = 6) {
+  const { data: t } = await db.from("app_config").select("value").eq("key", "apify_token").single();
+  if (!t?.value) return { error: "clé Apify absente" };
+  const r = await fetch(
+    `https://api.apify.com/v2/acts/apify~facebook-groups-scraper/run-sync-get-dataset-items?token=${t.value}&maxTotalChargeUsd=0.1&timeout=120`,
+    { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ startUrls: [{ url: FB_GROUP }], resultsLimit: limit, viewOption: "CHRONOLOGICAL" }) },
+  );
+  if (!r.ok) return { error: `Apify ${r.status}` };
+  const posts: any[] = await r.json();
+  const rows = posts.filter((p) => p.id || p.url).map((p) => {
+    const raw = JSON.stringify(p);
+    const links = [...new Set((raw.match(/https?:\\?\/\\?\/(?:www\.)?ouik-serrechevalier\.ski\\?\/+group\\?\/ord_[A-Za-z0-9-]+/gi) ?? [])
+      .map((u) => cleanOuik(u.replace(/\\/g, ""))!))];
+    const text = String(p.text ?? "");
+    return { id: String(p.id ?? p.url), url: p.url ?? null, posted_at: p.time ?? null, text: text.slice(0, 2000),
+      ouik_links: links, dates: findDates(text), fetched_at: new Date().toISOString() };
+  });
+  if (rows.length) await db.from("fb_posts").upsert(rows, { onConflict: "id" });
+  await db.from("fb_posts").delete().lt("posted_at", new Date(Date.now() - 60 * 864e5).toISOString());
+  await db.from("app_config").upsert({ key: "fb_last", value: JSON.stringify({ at: new Date().toISOString(), posts: rows.length, links: rows.reduce((n, x) => n + x.ouik_links.length, 0) }), updated_at: new Date().toISOString() });
+  return { posts: rows.length, links: rows.reduce((n, x) => n + x.ouik_links.length, 0) };
+}
+
+// créneaux pg_cron (en UTC, voir supabase/schema.sql) : jeu.-sam. et autres jours ; 7h/8h/13h/18h Paris = toujours faits
+const FB_SLOTS_UTC: { dows: number[]; hours: number[] }[] = [
+  { dows: [4, 5, 6], hours: [6, 12, 16, 17, 18, 19, 20, 21] },
+  { dows: [0, 1, 2, 3], hours: [7, 17] },
+];
+function fbNextSlot(from = new Date()) {
+  for (let h = 0; h < 8 * 24; h++) {
+    const t = new Date(Date.UTC(from.getUTCFullYear(), from.getUTCMonth(), from.getUTCDate(), from.getUTCHours() + h, 5));
+    if (t <= from) continue;
+    if (FB_SLOTS_UTC.some((s) => s.dows.includes(t.getUTCDay()) && s.hours.includes(t.getUTCHours()))) {
+      const hourParis = +t.toLocaleString("sv-SE", { timeZone: "Europe/Paris" }).slice(11, 13);
+      return { at: t.toISOString(), always: [7, 8, 13, 18].includes(hourParis) };
+    }
+  }
+  return null;
+}
+
+async function facebook(date: string, days: number): Promise<{ items: Item[]; consulted: Consulted; state: any }> {
+  const since = new Date(Date.now() - 45 * 864e5).toISOString();
+  const [{ data }, last, skipped] = await Promise.all([
+    db.from("fb_posts").select("*").gte("posted_at", since).order("posted_at", { ascending: false }).limit(200),
+    config("fb_last"),
+    config("fb_skipped"),
+  ]);
+  const items: Item[] = [];
+  for (const p of data ?? []) {
+    const dates: string[] = p.dates ?? [];
+    const snippet = String(p.text ?? "").replace(/\s+/g, " ").slice(0, 220) || "Publication du groupe Facebook";
+    const base = { source: "Facebook", page: p.url ?? FB_GROUP, snippet, dates, match: matchLevel(dates, date, days), postedAt: p.posted_at };
+    if (p.ouik_links?.length) for (const l of p.ouik_links) items.push({ ...base, ouikLink: l });
+    else items.push({ ...base, ouikLink: null });
+  }
+  let info: any = null;
+  try { info = last ? JSON.parse(last.value) : null; } catch { /* */ }
+  const at = info?.at ? new Date(info.at).toLocaleString("fr-FR", { timeZone: "Europe/Paris", weekday: "short", hour: "2-digit", minute: "2-digit" }) : null;
+  const found = items.filter((i) => i.match === "exacte" || i.match === "proche");
+  return {
+    items,
+    // état affiché dans l'appli : dernière lecture, lecture sautée, prochaine lecture
+    state: {
+      lastAt: info?.at ?? null, posts: info?.posts ?? null, links: info?.links ?? null,
+      skippedAt: skipped && (!info?.at || skipped.value > info.at) ? skipped.value : null,
+      next: fbNextSlot(), forDate: found.length, forDateLinks: found.filter((i) => i.ouikLink).length,
+    },
+    consulted: { group: "Groupes à rejoindre", name: "Groupe Facebook « Ouik Serre Chevalier » (public, lu sans compte)", url: FB_GROUP,
+      status: info ? "ok" : "pas encore lu", found: found.length,
+      detail: at ? `dernière lecture ${at} (jeu.-sam. : 7h, 13h, puis chaque heure de 17h à 22h ; autres jours : 8h et 18h)` : undefined },
+  };
 }
 
 // ---------- vraie proposition de groupe ? ----------
@@ -406,24 +499,83 @@ async function shared(date: string, days: number): Promise<Item[]> {
 const OFFER_RE = /\b(reste|restent|il reste|places?|rejoindre|rejoignez|rejoins|se grouper|grouper|on est \d|nous sommes \d|on cherche|je cherche|cherche \d|recherche \d|int[ée]ress[ée]s?|compl[ée]ter|capitaine|lien du groupe|mon groupe|notre groupe|join|spots? left|looking for|anyone|dm me|mp)\b/i;
 function isGroupOffer(it: Item) {
   if (it.ouikLink) return true;
-  if (it.source === "Ouikalendar" || it.source === "Partagé") return true;
+  if (it.source === "Ouikalendar" || it.shared) return true;
+  if (it.source === "Facebook" && it.dates.length) return true; // groupe dédié à Ouik : un message daté y est presque toujours une offre ou une recherche de groupe
   return /grou?pe?|tribu|ouik/i.test(it.snippet) && OFFER_RE.test(it.snippet);
+}
+
+// ---------- état réel d'un groupe sur Ouik ----------
+// GET {OUIK}/api/orders/{ord_…} (public, utilisé par la page du groupe) : nombre de participants, prix,
+// date, durée, date limite. 404 = groupe annulé par l'organisateur.
+type Order = { cancelled: boolean; members?: number; price?: number; start?: string; days?: number; due?: string; captain?: string | null };
+const orderCache = new Map<string, { at: number; o: Order | null }>();
+async function ouikOrder(link: string | null): Promise<Order | null> {
+  const id = String(link ?? "").match(/group\/(ord_[A-Za-z0-9-]+)/)?.[1];
+  if (!id) return null;
+  const c = orderCache.get(id);
+  if (c && Date.now() - c.at < 120_000) return c.o;
+  let o: Order | null = null;
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), 8000);
+  try {
+    const r = await fetch(`${OUIK}/api/orders/${id}`, { headers: { "User-Agent": UA, Accept: "application/json" }, signal: ctrl.signal });
+    if (r.status === 404) o = { cancelled: true };
+    else if (r.ok) {
+      const j = await r.json();
+      const cap = j.captain ?? (j.contributors ?? []).find((x: any) => x.isCaptain);
+      o = {
+        cancelled: !/confirm/i.test(String(j.status ?? "")) || (j.dueDate && Date.parse(j.dueDate) < Date.now()),
+        members: +j.nbPerson || 0,
+        price: (+j.price || 0) / 100,
+        start: j.start,
+        days: +j.range || 1,
+        due: j.dueDate ?? null,
+        captain: cap ? `${cap.firstName ?? ""}${cap.lastName ? " " + String(cap.lastName)[0] + "." : ""}`.trim() || null : null,
+      };
+    }
+  } catch { /* Ouik ne répond pas : état inconnu */ } finally { clearTimeout(t); }
+  orderCache.set(id, { at: Date.now(), o });
+  return o;
+}
+
+/** Vérifie sur Ouik chaque groupe trouvé : écarte les groupes annulés ou expirés, ajoute l'état réel aux autres. */
+async function verifyGroups(items: Item[], date: string, days: number) {
+  const links = [...new Set(items.map((it) => cleanOuik(it.ouikLink)).filter((l): l is string => !!l && /\/group\/ord_/.test(l)))].slice(0, 30);
+  const orders = new Map(await Promise.all(links.map(async (l) => [l, await ouikOrder(l)] as const)));
+  let removed = 0;
+  const kept = items.filter((it) => {
+    const o = orders.get(cleanOuik(it.ouikLink) ?? "");
+    if (!o) return true;
+    if (o.cancelled) { removed++; return false; }
+    it.order = o;
+    if (o.start) {
+      it.dates = Array.from({ length: o.days ?? 1 }, (_, i) => addDays(o.start!, i));
+      it.match = matchLevel(it.dates, date, days);
+    }
+    return true;
+  });
+  return { kept, removed };
 }
 
 // ---------- groupes Ouik à rejoindre → options d'achat ----------
 function joinOptions(items: Item[], days: number) {
   const out: any[] = [];
+  const seen = new Set<string>();
   for (const l of items) {
     if (!l.ouikLink || l.match !== "exacte" || /\bcomplet\b/i.test(l.snippet)) continue;
-    const pr = priceIn(l.snippet);
+    const key = cleanOuik(l.ouikLink)!;
+    if (seen.has(key)) continue;
+    const o = l.order;
+    const pr = o?.price || priceIn(l.snippet);
     if (pr == null) continue;
-    const places = l.snippet.match(/(\d+)\s*places? disponibles?/i)?.[1];
-    const captain = l.snippet.match(/Capitaine\s+(.+?)\s+Places/i)?.[1];
+    const places = o?.members != null ? String(Math.max(0, 8 - o.members)) : l.snippet.match(/(\d+)\s*places? disponibles?/i)?.[1];
+    const captain = o?.captain ?? l.snippet.match(/Capitaine\s+(.+?)\s+Places/i)?.[1];
+    seen.add(key);
     out.push({
-      kind: "join", places: places ? +places : null, captain: captain ?? null, listed: pr,
+      kind: "join", places: places ? +places : null, captain: captain ?? null, listed: pr, verified: !!o, due: o?.due ?? null,
       label: `Rejoindre le groupe Ouik${captain ? ` de ${captain}` : ""}${places ? ` (${places} place${+places > 1 ? "s" : ""})` : ""}`,
       total: +(pr * days).toFixed(2), perDay: pr, url: l.ouikLink,
-      note: `Trouvé sur ${l.source}. Le prix baisse encore si d'autres rejoignent le groupe.`,
+      note: `Trouvé : ${l.source}${o ? ", vérifié sur Ouik" : ""}. Le prix baisse encore si d'autres rejoignent le groupe.`,
     });
   }
   return out;
@@ -479,9 +631,19 @@ async function watchReport(date: string, items: any[]) {
     const { size, ref } = await watchPrices(date, w.days, w.holiski_pass);
     const who = w.captain ? `le groupe de ${w.captain}` : "le groupe";
     const Who = who[0].toUpperCase() + who.slice(1);
-    const g = items.find((x) => cleanOuik(x.ouikLink) === w.ouik_link);
     const msgs: [string, string][] = [];
-    if (!g) {
+    const o = await ouikOrder(w.ouik_link);
+    let g: any = items.find((x) => cleanOuik(x.ouikLink) === w.ouik_link);
+    if (o?.cancelled) {
+      if (!st.cancelled) msgs.push([`${Who} a été annulé`, `L'organisateur a annulé ce groupe sur Ouik. Pour le ${frDay(date)}, ${ref.label} reste à ${eur(ref.total)}.`]);
+      st.cancelled = true;
+      g = null; st.seen = false; // pas de message « a disparu » en plus
+    } else if (o?.members != null) {
+      g = { text: `${Math.max(0, 8 - o.members)} places disponibles` }; // état réel, prioritaire sur Ouikalendar
+    }
+    if (st.cancelled) {
+      // rien de plus à surveiller
+    } else if (!g) {
       if (st.seen && !st.gone) msgs.push([`${Who} a disparu`, `Il n'est plus sur Ouikalendar (complet ou supprimé). Pour le ${frDay(date)}, ${ref.label} reste à ${eur(ref.total)}.`]);
       st.gone = true;
     } else {
@@ -512,7 +674,7 @@ async function watchReport(date: string, items: any[]) {
         : [`Demain : pars sur ${ref.label}`, `${Who} n'a pas assez grossi${st.now ? ` (${eur(st.now)} pour toi)` : ""} : ${ref.label} à ${eur(ref.total)} reste le moins cher.`]);
     }
     for (const [t, b] of msgs) if (await push(w, t, b, w.ouik_link)) sent++;
-    await db.from("watches").update({ state: st, active: today < date }).eq("id", w.id);
+    await db.from("watches").update({ state: st, active: today < date && !st.cancelled }).eq("id", w.id);
   }
   return { watches: ws?.length ?? 0, sent };
 }
@@ -525,13 +687,29 @@ Deno.serve(async (req) => {
 
   try {
     if (req.method === "POST" && path === "/share") {
+      const device = deviceOf(req);
+      if (!device) return json({ error: "appareil non reconnu : recharge l'appli" }, 400);
       const body = await req.json();
-      const link = String(body.url ?? body.text ?? "").match(GROUP_RE)?.[0] ?? String(body.url ?? body.text ?? "").match(ANY_OUIK_RE)?.[0];
-      if (!link) return json({ error: "aucun lien Ouik trouvé dans ce partage" }, 400);
-      const note = String(body.text ?? body.note ?? "").slice(0, 500) || null;
-      const skiDate = /^\d{4}-\d{2}-\d{2}$/.test(body.date ?? "") ? body.date : findDates(note ?? "")[0] ?? null;
-      await db.from("shared_links").upsert({ ouik_url: link, ski_date: skiDate, note }, { onConflict: "ouik_url" });
-      return json({ ok: true, link, skiDate });
+      const raw = String(body.url ?? "") + " " + String(body.text ?? "");
+      const link = cleanOuik(raw.match(/https?:\/\/(?:www\.)?ouik-serrechevalier\.ski\/+group\/[A-Za-z0-9_-]+/i)?.[0] ?? raw.match(ANY_OUIK_RE)?.[0]);
+      if (!link) return json({ error: "aucun lien Ouik trouvé" }, 400);
+      const note = String(body.note ?? body.text ?? "").replace(link, "").trim().slice(0, 500) || null;
+      const skiDate = /^\d{4}-\d{2}-\d{2}$/.test(body.date ?? "") ? body.date : findDates(raw)[0] ?? null;
+      if (body.check) return json({ ok: true, link, skiDate }); // simple vérification (page de partage)
+      if (!skiDate) return json({ error: "indique la date de ski du groupe" }, 400);
+      const { error } = await db.from("shared_links").upsert(
+        { ouik_url: link, ski_date: skiDate, note, owner: device, public: !!body.public },
+        { onConflict: "owner,ouik_url" },
+      );
+      if (error) return json({ error: error.message }, 500);
+      return json({ ok: true, link, skiDate, public: !!body.public });
+    }
+    if (req.method === "POST" && path === "/unshare") {
+      const device = deviceOf(req);
+      const body = await req.json();
+      if (!device) return json({ error: "appareil non reconnu" }, 400);
+      await db.from("shared_links").delete().eq("owner", device).eq("ouik_url", cleanOuik(body.url) ?? "");
+      return json({ ok: true });
     }
 
     if (req.method === "POST" && path === "/watch") {
@@ -553,6 +731,30 @@ Deno.serve(async (req) => {
       await db.from("watches").update({ active: false }).eq("endpoint", String(b.endpoint ?? "")).eq("ouik_link", cleanOuik(b.ouikLink) ?? "");
       return json({ ok: true });
     }
+    if (req.method === "POST" && path === "/fb-refresh") {
+      // appelé par pg_cron (clé cron_secret) ; ?limit= pour un essai plus large
+      const b = await req.json().catch(() => ({}));
+      const sec = await config("cron_secret");
+      if (!b.key || b.key !== sec?.value) return json({ error: "clé invalide" }, 403);
+      // Lectures adaptées à l'activité : les créneaux « repères » (7h, 8h, 13h, 18h, heure de Paris) ont toujours lieu ;
+      // les autres sont sautés si personne n'a cherché depuis 3 h et qu'aucun groupe surveillé ne skie dans les 3 jours.
+      if (!b.force) {
+        const hour = +new Date().toLocaleString("sv-SE", { timeZone: "Europe/Paris" }).slice(11, 13);
+        if (![7, 8, 13, 18].includes(hour)) {
+          const since = new Date(Date.now() - 3 * 3600e3).toISOString();
+          const soon = addDays(new Date().toISOString().slice(0, 10), 3);
+          const [{ count: searches }, { count: watches }] = await Promise.all([
+            db.from("search_log").select("id", { count: "exact", head: true }).gte("at", since),
+            db.from("watches").select("id", { count: "exact", head: true }).eq("active", true).lte("ski_date", soon),
+          ]);
+          if (!searches && !watches) {
+            await db.from("app_config").upsert({ key: "fb_skipped", value: new Date().toISOString(), updated_at: new Date().toISOString() });
+            return json({ skipped: true, reason: "aucune recherche depuis 3 h" });
+          }
+        }
+      }
+      return json(await fbRefresh(Math.min(30, Math.max(1, +(b.limit ?? 6)))));
+    }
     if (req.method === "POST" && path === "/watch-report") {
       const b = await req.json();
       const { data: k } = await db.from("app_config").select("value").eq("key", "fb_key_sha256").single();
@@ -567,8 +769,9 @@ Deno.serve(async (req) => {
       const days = Math.min(6, Math.max(1, +(url.searchParams.get("days") ?? 1)));
       const skiers = +(url.searchParams.get("skiers") ?? 1);
       const ok = await ouikalendar(date, days);
-      const links = ok.items.filter((it) => it.match !== "autre");
-      return json({ status: ok.status, links, options: skiers > MAX_OUIK_GROUP ? [] : joinOptions(links, days) });
+      const { kept, removed } = await verifyGroups(ok.items, date, days);
+      const links = kept.filter((it) => it.match !== "autre");
+      return json({ status: ok.status + (removed ? ` · ${removed} groupe(s) annulé(s) sur Ouik écarté(s)` : ""), links, options: skiers > MAX_OUIK_GROUP ? [] : joinOptions(links, days), removed });
     }
 
     if (req.method === "GET" && (path === "/" || path === "")) {
@@ -576,19 +779,23 @@ Deno.serve(async (req) => {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return json({ error: "date attendue au format AAAA-MM-JJ" }, 400);
       const days = Math.min(6, Math.max(1, +(url.searchParams.get("days") ?? 1)));
       const skiers = Math.min(20, Math.max(1, +(url.searchParams.get("skiers") ?? 4)));
+      // trace minimale (date cherchée + heure), pour adapter la fréquence de lecture Facebook ; gardée 30 jours
+      db.from("search_log").insert({ ski_date: date }).then(() => db.from("search_log").delete().lt("at", new Date(Date.now() - 30 * 864e5).toISOString()));
 
-      const [prices, skipass, web, okal, share] = await Promise.allSettled([
+      const [prices, skipass, web, okal, share, fb] = await Promise.allSettled([
         ouikPrices(date, Math.min(days, 5), skiers),
         skipassForum(date, days),
         braveSearch(date, days),
         url.searchParams.get("vm") === "0" ? Promise.resolve({ status: "en cours (résultat séparé)", items: [] as Item[] }) : ouikalendar(date, days),
-        shared(date, days),
+        shared(date, days, deviceOf(req)),
+        facebook(date, days),
       ]);
       const val = <T>(p: PromiseSettledResult<T>, d: T) => (p.status === "fulfilled" ? p.value : d);
       const okRes = val(okal, { status: "erreur", items: [] as Item[] });
       const skp = val(skipass, { items: [] as Item[], pages: [] as Consulted[] });
       const wb = val(web, { items: [] as Item[], pages: [] as Consulted[] });
-      const all = [...val(share, []), ...okRes.items, ...skp.items, ...wb.items];
+      const fbRes = val(fb, { items: [] as Item[], state: null, consulted: { group: "Groupes à rejoindre", name: "Groupe Facebook « Ouik Serre Chevalier »", url: FB_GROUP, status: "indisponible" } as Consulted });
+      const { kept: all, removed } = await verifyGroups([...val(share, []), ...okRes.items, ...fbRes.items, ...skp.items, ...wb.items], date, days);
       const dedup = [...new Map(all.map((it) => [(it.ouikLink ?? it.page) + "|" + it.snippet.slice(0, 60), it])).values()]
         .filter(isGroupOffer)
         .filter((it) => it.match !== "autre")
@@ -635,8 +842,11 @@ Deno.serve(async (req) => {
           status: "ok", detail: `${pub} € la journée adulte` },
         { group: "Groupes à rejoindre", name: "Ouikalendar (lu par ta VM)", url: "https://www.ouikalendar.fr/",
           status: okRes.status, found: okRes.items.length },
-        { group: "Groupes à rejoindre", name: "Liens ajoutés ou partagés depuis ton téléphone", url: "https://ebarraud.github.io/OuikFinder/",
+        { group: "Groupes à rejoindre", name: "Groupes ajoutés à la main (les tiens et ceux que d'autres ont choisi de partager)", url: "https://ebarraud.github.io/OuikFinder/",
           status: "ok", found: nShared },
+        { group: "Groupes à rejoindre", name: "Ouik – vérification de chaque groupe trouvé (annulé ?, inscrits, prix)", url: `${OUIK}/`,
+          status: "ok", detail: removed ? `${removed} groupe(s) annulé(s) écarté(s)` : "aucun groupe annulé" },
+        fbRes.consulted,
         ...skp.pages,
         ...(Deno.env.get("BRAVE_API_KEY") ? wb.pages : [{ group: "Recherche web", name: "Brave Search", url: "https://brave.com/search/api/", status: "non configuré" }]),
       ];
@@ -647,6 +857,7 @@ Deno.serve(async (req) => {
         consulted,
         prices: val(prices, null),
         links: dedup.slice(0, 40),
+        facebook: fbRes.state,
         sources: {
           ouik: prices.status === "fulfilled" && prices.value.ok ? "ok" : "indisponible",
           skipass: skipass.status === "fulfilled" ? "ok" : "indisponible",

@@ -26,7 +26,7 @@ $RepoZip  = "https://github.com/ebarraud/OuikFinder/archive/refs/heads/main.zip"
 $PyUrl    = "https://www.python.org/ftp/python/3.12.8/python-3.12.8-amd64.exe"
 $Here     = Split-Path -Parent $MyInvocation.MyCommand.Path
 $TaskName = "OuikFinder"
-$Version  = "v10 - 29/11/2026 16h00 - surveillance des groupes (notifications)"
+$Version  = "v11b - 30/11/2026 09h15 - lecture sans doublons, surveillance reparee"
 
 function Step($n, $msg) { Write-Host ""; Write-Host "[$n/8] $msg" -ForegroundColor Cyan }
 function Ok($msg)       { Write-Host "  OK  $msg" -ForegroundColor Green }
@@ -49,7 +49,7 @@ Write-Host "Installation d'OuikFinder (lecteur Ouikalendar) dans $Dest" -Foregro
 # --- 0 bis. arret de l'ancienne version (sinon ses fichiers sont verrouilles) ---
 Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
 Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
-  Where-Object { $_.CommandLine -match 'ouikalendar_service|fb_service|vm\\start\.bat|vm-facebook\\start\.bat' } |
+  Where-Object { $_.CommandLine -match 'ouikalendar_service|supervise|facebook_collector|fb_service|vm\\start\.bat|vm-facebook\\start\.bat' } |
   ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 Get-Process cloudflared -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 Start-Sleep 2
@@ -109,6 +109,8 @@ Ok "aucun port ni tunnel necessaire"
 # --- 6. nettoyage de l'ancien module Facebook ---
 Step 6 "Nettoyage"
 if (Test-Path "C:\OuikFinder\vm-facebook") { Remove-Item "C:\OuikFinder\vm-facebook" -Recurse -Force -ErrorAction SilentlyContinue }
+# restes d'une version v12 essayee puis annulee (supervision, collecte Facebook)
+foreach ($f in "supervise.py","facebook_collector.py","facebook-login.bat") { $p = Join-Path "C:\OuikFinder\vm" $f; if (Test-Path $p) { Remove-Item $p -Force -ErrorAction SilentlyContinue } }
 Ok "ancien module Facebook supprime (s'il existait)"
 
 # --- 7. tache de demarrage automatique ---
@@ -129,7 +131,7 @@ Step 8 "Lancement et test"
 # arrete l'ancienne version si elle tourne encore (tache, python, cloudflared)
 Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
 Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
-  Where-Object { $_.CommandLine -match 'ouikalendar_service|fb_service|vm\\start\.bat|vm-facebook\\start\.bat' } |
+  Where-Object { $_.CommandLine -match 'ouikalendar_service|supervise|facebook_collector|fb_service|vm\\start\.bat|vm-facebook\\start\.bat' } |
   ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 Get-Process cloudflared -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 Start-Sleep 3

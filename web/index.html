@@ -7,21 +7,27 @@
   <meta name="description" content="Pour un jour donné, compare Ouik, Holiski, les groupes à rejoindre et le prix public à Serre Chevalier.">
   <meta name="theme-color" content="#0b3a5b">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="icon" href="icons/icon-192.png">
-  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="icon" href="icons/icon-192.png?v=2">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=2">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="SerreCheap">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <link rel="stylesheet" href="style.css?v=11">
+  <link rel="stylesheet" href="style.css?v=14">
 </head>
 <body>
   <header class="top">
-    <img src="icons/icon-192.png" alt="" width="34" height="34">
+    <img src="icons/icon-192.png?v=2" alt="" width="34" height="34">
     <div>
       <h1>SerreCheap</h1>
       <p>Ton forfait Serre Che au meilleur prix</p>
     </div>
   </header>
+  <!-- barre de suivi de la lecture des groupes Ouik (reste visible en faisant défiler) -->
+  <div class="ouikbar" id="ouikBar" role="status" aria-live="polite" hidden>
+    <span class="spin" aria-hidden="true"></span><span class="ouikbar-text" id="ouikText"></span>
+    <button type="button" class="ouikbar-go" id="ouikGo" hidden>Voir ↓</button>
+    <i class="ouikbar-progress" id="ouikProgress"></i>
+  </div>
 
   <main>
     <!-- ======= RECHERCHE ======= -->
@@ -78,8 +84,9 @@
 
     <!-- ======= RÉSULTATS ======= -->
     <section id="results" hidden>
-      <p class="vm-status" id="vmStatus" hidden><span class="spin"></span><span id="vmText">Lecture de Ouikalendar en cours (jusqu'à 1 min)… les groupes s'ajouteront ici.</span></p>
       <article class="hero" id="hero">
+        <p class="hero-status" id="heroStatus" hidden></p>
+        <p class="hero-new" id="heroNew" hidden></p>
         <p class="hero-kicker" id="heroKicker"></p>
         <p class="hero-price" id="heroPrice"></p>
         <p class="hero-label" id="heroLabel"></p>
@@ -102,6 +109,7 @@
 
       <article class="card">
         <div class="h-row"><h2>Groupes à rejoindre</h2><span class="pill" id="linkCount">0</span></div>
+        <p class="fbstate" id="fbState" hidden></p>
         <div id="links"></div>
       </article>
 
@@ -125,13 +133,19 @@
     </section>
 
     <!-- ======= AJOUT DE LIEN ======= -->
-    <details class="card fold">
-      <summary><h2>Tu as un lien de groupe Ouik ?</h2></summary>
-      <p class="hint">Colle-le ici (ou, sur Android, « Partager » → SerreCheap depuis Facebook). Il apparaîtra dans les recherches à sa date.</p>
+    <details class="card fold" id="addCard">
+      <summary><h2>Ajouter un groupe Ouik reçu par message</h2></summary>
+      <p class="hint">On t'a envoyé un lien de groupe Ouik (Facebook, WhatsApp, SMS…) ? SerreCheap ne peut pas le trouver tout seul : colle-le ici avec la date de ski. Il apparaîtra dans « Groupes à rejoindre » quand tu cherches cette date.</p>
       <form id="addLink" class="add">
-        <input type="url" id="addUrl" placeholder="https://www.ouik-serrechevalier.ski/group/…" required>
-        <input type="date" id="addDate" min="2026-12-05" max="2027-04-18" aria-label="Date du groupe">
-        <button type="submit">Ajouter</button>
+        <label class="field">Lien du groupe
+          <input type="url" id="addUrl" placeholder="https://www.ouik-serrechevalier.ski/group/…" required></label>
+        <label class="field">Date de ski
+          <input type="date" id="addDate" min="2026-12-05" max="2027-04-18" required></label>
+        <label class="field">Note pour toi (facultatif)
+          <input type="text" id="addNote" maxlength="200" placeholder="ex. groupe de Julie, reste 3 places"></label>
+        <label class="check"><input type="checkbox" id="addPublic"> Le montrer aussi aux autres utilisateurs de SerreCheap</label>
+        <p class="hint">Sans cette case, le groupe reste privé : il n'apparaît que sur cet appareil. Il disparaît après la date. Sur Android, tu peux aussi faire « Partager » → SerreCheap depuis le message.</p>
+        <button type="submit">Ajouter le groupe</button>
       </form>
       <p class="hint" id="addMsg"></p>
     </details>
@@ -153,11 +167,11 @@
     <div class="link">
       <div class="meta"><span class="badge"></span><span class="from"></span><span class="when"></span></div>
       <p class="snippet"></p>
-      <div class="actions"><a class="join" target="_blank" rel="noopener">Rejoindre</a><a class="open" target="_blank" rel="noopener">Voir le message</a></div>
+      <div class="actions"><a class="join" target="_blank" rel="noopener">Rejoindre</a><a class="open" target="_blank" rel="noopener">Voir le message</a><button type="button" class="remove">Retirer</button></div>
     </div>
   </template>
 
   <script src="config.js"></script>
-  <script src="app.js?v=13"></script>
+  <script src="app.js?v=17"></script>
 </body>
 </html>

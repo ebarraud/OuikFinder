@@ -2,7 +2,15 @@
   const { api, anonKey, vapidPublic } = window.OUIKFINDER;
   const $ = (id) => document.getElementById(id);
   const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
-  const headers = { Authorization: `Bearer ${anonKey}`, apikey: anonKey };
+  // identifiant anonyme de l'appareil : les groupes ajoutés à la main sont rattachés à lui (privés par défaut)
+  const device = (() => {
+    try {
+      let d = localStorage.getItem("serrecheap-device");
+      if (!d) { d = crypto.randomUUID(); localStorage.setItem("serrecheap-device", d); }
+      return d;
+    } catch { return crypto.randomUUID(); }
+  })();
+  const headers = { Authorization: `Bearer ${anonKey}`, apikey: anonKey, "x-device": device };
   const euro = (n) => (n == null ? "–" : n.toLocaleString("fr-FR", { style: "currency", currency: "EUR" }));
   const fr = (iso, opts = { weekday: "short", day: "numeric", month: "short" }) =>
     new Date(iso + "T12:00:00").toLocaleDateString("fr-FR", opts);
@@ -102,6 +110,33 @@
     $("loading").hidden = true;
   }
 
+  // ---------- suivi de la lecture des groupes Ouik ----------
+  const ouik = { pending: false, done: false, start: 0, fresh: new Set(), timer: null };
+  const secs = () => Math.round((Date.now() - ouik.start) / 1000);
+  function ouikTick() {
+    if (!ouik.pending) return;
+    $("ouikText").textContent = `Recherche des groupes Ouik… ${secs()} s`;
+    $("ouikProgress").style.width = `${Math.min(95, (secs() / 60) * 100)}%`;
+    $("heroStatus").textContent = `⏳ Meilleur prix provisoire · je cherche encore des groupes Ouik… ${secs()} s`;
+  }
+  function ouikBar(mode, n = 0, status = "") {
+    const bar = $("ouikBar"), go = $("ouikGo");
+    clearInterval(ouik.timer); clearTimeout(ouik.hide);
+    bar.className = "ouikbar" + (mode === "pending" ? "" : ` done ${mode}`);
+    bar.hidden = mode === "off";
+    go.hidden = mode !== "found";
+    if (mode === "pending") { ouikTick(); ouik.timer = setInterval(ouikTick, 1000); return; }
+    if (mode === "found") $("ouikText").textContent = `${n} groupe${n > 1 ? "s" : ""} Ouik trouvé${n > 1 ? "s" : ""} pour ta date`;
+    if (mode === "none") $("ouikText").textContent = "Aucun groupe Ouik pour ta date pour l'instant";
+    if (mode === "err") $("ouikText").textContent = `Groupes Ouik non vérifiés : ${status || "pas de réponse"}`;
+    if (mode !== "found") ouik.hide = setTimeout(() => { bar.hidden = true; }, mode === "err" ? 10000 : 6000);
+  }
+  $("ouikGo").addEventListener("click", () => {
+    const t = document.querySelector("#results .fresh") || $("links");
+    t.scrollIntoView({ behavior: "smooth", block: "center" });
+    setTimeout(() => { $("ouikBar").hidden = true; }, 800);
+  });
+
   // ---------- recherche ----------
   let searchId = 0;
   async function search() {
@@ -110,6 +145,8 @@
     toast("");
     $("go").disabled = true;
     startLoading();
+    ouik.pending = false; ouik.done = false; ouikBar("off");
+    $("heroNew").hidden = true;
     const q = `date=${state.date}&days=${state.days}&skiers=${state.skiers}`;
     const id = ++searchId;
     // Ouikalendar (lu par la VM) est lent : on le lance à part et on l'ajoute dès qu'il arrive
@@ -119,10 +156,9 @@
       const j = await r.json();
       if (!r.ok) throw new Error(j.error || `erreur ${r.status}`);
       stopLoading();
-      render(j);
-      const vs = $("vmStatus");
-      vs.hidden = false; vs.classList.remove("done");
-      $("vmText").textContent = "Lecture de Ouikalendar en cours (jusqu'à 1 min)… les groupes s'ajouteront ici.";
+      ouik.pending = true; ouik.done = false; ouik.start = Date.now(); ouik.fresh = new Set();
+      const before = render(j);
+      ouikBar("pending");
       const v = await vm;
       if (id !== searchId) return;
       const n = (v.links || []).length;
@@ -130,11 +166,16 @@
       j.options = [...(j.options || []), ...(v.options || [])].sort((a, b) => a.total - b.total);
       const c = (j.consulted || []).find((x) => /Ouikalendar/.test(x.name));
       if (c) { c.status = v.status || "erreur"; c.found = n; }
-      render(j);
-      vs.classList.add("done");
-      $("vmText").textContent = /^ok/.test(v.status || "")
-        ? (n ? `Ouikalendar : ${n} groupe${n > 1 ? "s" : ""} trouvé${n > 1 ? "s" : ""} pour ta date, ajouté${n > 1 ? "s" : ""} ci-dessous.` : "Ouikalendar : aucun groupe pour ta date.")
-        : `Ouikalendar n'a pas répondu (${v.status || "erreur"}).`;
+      ouik.pending = false; ouik.done = /^ok/.test(v.status || "");
+      ouik.fresh = new Set([...(v.options || []).map((o) => o.url), ...(v.links || []).map((l) => l.ouikLink)].filter(Boolean));
+      const after = render(j);
+      // un groupe trouvé fait baisser le meilleur prix : on le montre
+      if (before && after && after.kind === "join" && after.url !== before.url && after.total < before.total) {
+        $("heroNew").textContent = `Nouveau : ${after.captain ? `groupe de ${after.captain}` : "groupe Ouik"}, −${euro(before.total - after.total)}`;
+        $("heroNew").hidden = false;
+        const h = $("hero"); h.classList.remove("flash"); void h.offsetWidth; h.classList.add("flash");
+      }
+      ouikBar(!ouik.done ? "err" : n ? "found" : "none", n, v.status);
     } catch (err) {
       stopLoading();
       toast(`La recherche n'a pas abouti (${err.message}). Vérifie ta connexion et réessaie.`);
@@ -207,8 +248,34 @@
   renderWatched();
 
   // ---------- affichage ----------
+  // état de la lecture du groupe Facebook (dernière lecture, lecture sautée, prochaine lecture)
+  function renderFb(f) {
+    const box = $("fbState");
+    if (!f) { box.hidden = true; return; }
+    const ago = (iso) => {
+      const m = Math.round((Date.now() - Date.parse(iso)) / 60000);
+      return m < 1 ? "à l'instant" : m < 60 ? `il y a ${m} min` : m < 24 * 60 ? `il y a ${Math.round(m / 60)} h` : `il y a ${Math.round(m / 1440)} j`;
+    };
+    const at = (iso) => {
+      const d = new Date(iso), today = new Date().toDateString() === d.toDateString();
+      const h = d.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" }).replace(":", "h");
+      return today ? `à ${h}` : `${d.toLocaleDateString("fr-FR", { weekday: "long" })} à ${h}`;
+    };
+    const parts = [];
+    if (f.lastAt) parts.push(`<b>Groupe Facebook lu ${ago(f.lastAt)}</b> (${f.posts ?? "?"} dernières publications)`);
+    else parts.push("<b>Groupe Facebook pas encore lu</b>");
+    parts.push(f.forDate ? `${f.forDate} message${f.forDate > 1 ? "s" : ""} pour ta date${f.forDateLinks ? `, dont ${f.forDateLinks} avec un lien Ouik` : ""}` : "rien pour ta date");
+    if (f.skippedAt) parts.push(`lecture ${at(f.skippedAt)} sautée (personne ne cherchait)`);
+    if (f.next) parts.push(`prochaine lecture ${at(f.next.at)}${f.next.always ? "" : " si quelqu'un cherche d'ici là"}`);
+    const stale = !f.lastAt || Date.now() - Date.parse(f.lastAt) > 26 * 3600e3;
+    box.className = "fbstate" + (stale ? " warn" : "");
+    box.innerHTML = `<span>📘</span><span>${parts.join(" · ")}${stale ? " · la lecture semble en panne" : ""}.</span>`;
+    box.hidden = false;
+  }
+
   function render(j) {
     lastResult = j;
+    renderFb(j.facebook);
     const { date, days, skiers } = j.query;
     // prix Ouik par personne pour le séjour selon la taille du groupe (4 à 8)
     const gs = j.prices?.groupSizes || [];
@@ -256,6 +323,10 @@
 
     // meilleur prix disponible maintenant
     const period = days > 1 ? `du ${fr(date, { day: "numeric", month: "short" })} au ${fr(addDays(date, days - 1), { day: "numeric", month: "short" })}` : `le ${longDate(date)}`;
+    const hs = $("heroStatus");
+    hs.hidden = !fitsOuikGroup || (!ouik.pending && !ouik.done);
+    hs.className = "hero-status" + (ouik.done ? " ok" : "");
+    if (ouik.pending) ouikTick(); else if (ouik.done) hs.textContent = "✓ Meilleur prix confirmé · groupes Ouik vérifiés";
     $("heroKicker").textContent = `Disponible tout de suite ${period}${skiers > 1 ? ` · ${skiers} skieurs` : ""}`;
     $("heroPrice").textContent = best ? euro(best.total) : "–";
     $("heroLabel").textContent = best ? best.label : "Aucun prix disponible";
@@ -286,9 +357,9 @@
       if (o.kind === "ouik8") return skiers >= 4 ? `Complète ton groupe Ouik jusqu'à 8 personnes (${8 - skiers} de plus), ou rejoins un groupe de 8.` : "Rejoins un groupe Ouik qui sera complet à 8, ou crée-le et partage le lien.";
       return o.note || o.label;
     };
-    $("actionsCard").hidden = !actions.length && !grow.length;
+    $("actionsCard").hidden = !actions.length && !grow.length && !(ouik.pending && fitsOuikGroup);
     const growLis = grow.map((o) => {
-      const li = el("li", "opt opt-grow");
+      const li = el("li", "opt opt-grow" + (ouik.fresh.has(o.url) ? " fresh" : ""));
       const who = o.captain ? `le groupe de ${o.captain}` : "ce groupe";
       const missing = o.need ? Math.max(1, o.need - o.members - skiers) : null;
       li.append(el("span", "opt-label", `Rejoins ${who} (${o.members} inscrit${o.members > 1 ? "s" : ""}) et attends qu'il grossisse`));
@@ -328,6 +399,8 @@
       return li;
     }));
 
+    if (ouik.pending && fitsOuikGroup) $("actions").prepend(el("li", "skel", "Groupes Ouik en cours de lecture… un groupe existant peut apparaître ici."));
+
     // autres options disponibles tout de suite
     const others = ready.slice(1).filter((o) => !grow.includes(o));
     $("othersCard").hidden = !others.length;
@@ -348,9 +421,11 @@
     const links = j.links || [];
     $("linkCount").textContent = links.length;
     const box = $("links");
-    if (!links.length) {
+    if (!links.length && ouik.pending) {
+      box.replaceChildren(el("div", "skel", "Groupes Ouik en cours de lecture…"));
+    } else if (!links.length) {
       const e = el("div", "empty");
-      e.append(el("p", "", "Aucun groupe ouvert trouvé pour ces dates pour l'instant. Les groupes apparaissent souvent quelques jours avant : relance la recherche plus tard."));
+      e.append(el("p", "", "Aucun groupe ouvert trouvé pour ces dates pour l'instant. Les groupes apparaissent souvent quelques jours avant : relance la recherche plus tard" + (fitsOuikGroup ? ", ou lance le tien." : ".")));
       const row = el("div", "row");
       const a1 = el("a", "", "Créer mon groupe sur Ouik"); a1.href = "https://www.ouik-serrechevalier.ski/organize"; a1.target = "_blank"; a1.rel = "noopener";
       const a2 = el("a", "", "Voir Ouikalendar"); a2.href = "https://www.ouikalendar.fr/"; a2.target = "_blank"; a2.rel = "noopener";
@@ -361,8 +436,9 @@
       box.replaceChildren(e);
     } else {
       const tpl = $("linkTpl");
-      box.replaceChildren(...links.map((l) => {
+      box.replaceChildren(...(ouik.pending ? [el("div", "skel", "Groupes Ouik en cours de lecture…")] : []), ...links.map((l) => {
         const n = tpl.content.firstElementChild.cloneNode(true);
+        if (l.ouikLink && ouik.fresh.has(l.ouikLink)) n.classList.add("fresh");
         const b = n.querySelector(".badge");
         b.textContent = { exacte: "Ta date", proche: "Date proche", "même mois": "Même mois" }[l.match] ?? "Date à vérifier";
         b.dataset.m = l.match;
@@ -372,13 +448,28 @@
         const cap = l.snippet.match(/Capitaine\s+(.+?)\s+Places/i)?.[1];
         const nb = l.snippet.match(/(\d+)\s*places? disponibles?/i)?.[1];
         const pr = l.snippet.match(/Prix\s*€?\s*(\d+(?:[.,]\d+)?)/i)?.[1];
-        n.querySelector(".snippet").textContent = cap
+        const o = l.order;
+        n.querySelector(".snippet").textContent = o && o.members != null
+          ? [o.captain ? `Groupe de ${o.captain}` : "Groupe Ouik", `${o.members} inscrit${o.members > 1 ? "s" : ""}, ${Math.max(0, 8 - o.members)} place${8 - o.members > 1 ? "s" : ""} libre${8 - o.members > 1 ? "s" : ""}`,
+              o.price ? `${euro(o.price)} aujourd'hui` : null, o.due ? `à rejoindre avant le ${fr(o.due.slice(0, 10), { weekday: "short", day: "numeric", month: "short" })}` : null, "✓ vérifié sur Ouik"].filter(Boolean).join(" · ")
+          : cap
           ? [`Groupe de ${cap}`, nb ? `${nb} place${+nb > 1 ? "s" : ""} libre${+nb > 1 ? "s" : ""} (${8 - +nb} inscrit${8 - +nb > 1 ? "s" : ""})` : null, pr ? `${pr.replace(".", ",")} € affiché` : null].filter(Boolean).join(" · ")
           : l.snippet;
         const jl = safeUrl(l.ouikLink), pl = safeUrl(l.page);
         const join = n.querySelector(".join"), open = n.querySelector(".open");
         if (jl) join.href = jl; else join.remove();
         if (pl && pl !== jl) open.href = pl; else open.remove();
+        const rm = n.querySelector(".remove");
+        if (l.mine) {
+          rm.addEventListener("click", async () => {
+            rm.disabled = true;
+            try {
+              await fetch(`${api}/unshare`, { method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify({ url: l.ouikLink }) });
+              n.remove();
+              toast("Groupe retiré.", "ok");
+            } catch { rm.disabled = false; toast("Impossible de retirer ce groupe pour l'instant."); }
+          });
+        } else rm.remove();
         return n;
       }));
     }
@@ -446,7 +537,9 @@
     const ouikSrc = cons.find((c) => c.name.startsWith("Ouik"));
     if (ouikSrc && ouikSrc.status !== "ok") toast("Les prix Ouik n'ont pas répondu cette fois : le classement est incomplet. Relance la recherche dans un instant.");
 
-    $("hero").scrollIntoView({ behavior: "smooth", block: "start" });
+    // on ne fait défiler qu'au premier affichage (pas quand les groupes Ouik arrivent)
+    if (ouik.pending) $("hero").scrollIntoView({ behavior: "smooth", block: "start" });
+    return best;
   }
 
   // ---------- ajout manuel d'un lien ----------
@@ -454,19 +547,23 @@
     e.preventDefault();
     $("addMsg").textContent = "Ajout…";
     try {
-      const r = await fetch(`${api}/share`, { method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify({ url: $("addUrl").value, date: $("addDate").value || undefined }) });
+      const r = await fetch(`${api}/share`, { method: "POST", headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify({ url: $("addUrl").value, date: $("addDate").value, note: $("addNote").value, public: $("addPublic").checked }) });
       const j = await r.json();
       if (!r.ok) throw new Error(j.error || `erreur ${r.status}`);
-      $("addMsg").textContent = `Lien ajouté${j.skiDate ? ` pour le ${longDate(j.skiDate)}` : ""}. Il apparaîtra dans tes recherches.`;
-      $("addUrl").value = "";
+      $("addMsg").textContent = `Groupe ajouté pour le ${longDate(j.skiDate)}${j.public ? ", visible par tous les utilisateurs" : ", visible seulement sur cet appareil"}. Il apparaîtra dans « Groupes à rejoindre ».`;
+      $("addUrl").value = ""; $("addNote").value = ""; $("addPublic").checked = false;
     } catch (err) {
       $("addMsg").textContent = `Pas ajouté : ${err.message}`;
     }
   });
 
+  // la date du formulaire d'ajout reprend celle de la recherche
+  $("addCard").addEventListener("toggle", () => { if ($("addCard").open && !$("addDate").value && state.date) $("addDate").value = state.date; });
+
   // ---------- retour d'un partage (share.html) ----------
   const qs = new URLSearchParams(location.search);
-  if (qs.get("partage") === "ok") toast("Lien Ouik enregistré. Lance une recherche pour le voir.", "ok");
+  if (qs.get("partage") === "ok") toast("Groupe Ouik ajouté. Lance une recherche à sa date pour le voir.", "ok");
   if (qs.get("partage") === "erreur") toast(`Partage non enregistré : ${qs.get("msg") || "aucun lien Ouik trouvé"}.`);
 
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
