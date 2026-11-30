@@ -102,7 +102,7 @@ function matchLevel(dates: string[], target: string, days: number) {
   return "autre";
 }
 
-const RANK: Record<string, number> = { exacte: 0, proche: 1, "même mois": 2, inconnue: 3, autre: 4 };
+const RANK: Record<string, number> = { exacte: 0, "durée différente": 1, proche: 1, "même mois": 2, inconnue: 3, autre: 4 };
 
 function stripHtml(html: string) {
   return html
@@ -555,6 +555,8 @@ async function verifyGroups(items: Item[], date: string, days: number) {
     if (o.start) {
       it.dates = Array.from({ length: o.days ?? 1 }, (_, i) => addDays(o.start!, i));
       it.match = matchLevel(it.dates, date, days);
+      // un pass Ouik vaut pour un jour de début ET une durée précis : sinon il n'est pas utilisable pour cette sortie
+      if (it.match === "exacte" && (o.start !== date || (o.days ?? 1) !== days)) it.match = "durée différente";
     }
     return true;
   });
@@ -567,6 +569,7 @@ function joinOptions(items: Item[], days: number) {
   const seen = new Set<string>();
   for (const l of items) {
     if (!l.ouikLink || l.match !== "exacte" || /\bcomplet\b/i.test(l.snippet)) continue;
+    if (l.order?.days && l.order.days !== days) continue; // pass d'une autre durée
     const key = cleanOuik(l.ouikLink)!;
     if (seen.has(key)) continue;
     const o = l.order;
