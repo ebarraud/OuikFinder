@@ -415,7 +415,7 @@ async function shared(date: string, days: number, device: string | null): Promis
 
 // ---------- 5. Groupe Facebook public « Ouik Serre Chevalier » ----------
 // Lu sans compte Facebook (comme un visiteur) par l'outil Apify « facebook-groups-scraper » : jeudi, vendredi, samedi
-// toutes les 2 h de 7h à 21h, les autres jours à 8h et 18h (pg_cron → fb_refresh_call() → POST /search/fb-refresh). Les publications sont gardées dans la table fb_posts.
+// à 7h, 13h, 17h, 18h, 19h, 20h, 21h, 22h, les autres jours à 8h et 18h (créneaux hors 7h/8h/13h/18h sautés sans activité) (pg_cron → fb_refresh_call() → POST /search/fb-refresh). Les publications sont gardées dans la table fb_posts.
 const FB_GROUP = "https://www.facebook.com/groups/484792575772143/";
 async function fbRefresh(limit = 6) {
   const { data: t } = await db.from("app_config").select("value").eq("key", "apify_token").single();
@@ -462,7 +462,7 @@ async function facebook(date: string, days: number): Promise<{ items: Item[]; co
     items,
     consulted: { group: "Groupes à rejoindre", name: "Groupe Facebook « Ouik Serre Chevalier » (public, lu sans compte)", url: FB_GROUP,
       status: info ? "ok" : "pas encore lu", found: items.filter((i) => i.match === "exacte" || i.match === "proche").length,
-      detail: at ? `dernière lecture ${at} (toutes les 2 h du jeudi au samedi, 2 fois par jour sinon)` : undefined },
+      detail: at ? `dernière lecture ${at} (jeu.-sam. : 7h, 13h, puis chaque heure de 17h à 22h ; autres jours : 8h et 18h)` : undefined },
   };
 }
 
@@ -710,6 +710,23 @@ Deno.serve(async (req) => {
       const b = await req.json().catch(() => ({}));
       const sec = await config("cron_secret");
       if (!b.key || b.key !== sec?.value) return json({ error: "clé invalide" }, 403);
+      // Lectures adaptées à l'activité : les créneaux « repères » (7h, 8h, 13h, 18h, heure de Paris) ont toujours lieu ;
+      // les autres sont sautés si personne n'a cherché depuis 3 h et qu'aucun groupe surveillé ne skie dans les 3 jours.
+      if (!b.force) {
+        const hour = +new Date().toLocaleString("sv-SE", { timeZone: "Europe/Paris" }).slice(11, 13);
+        if (![7, 8, 13, 18].includes(hour)) {
+          const since = new Date(Date.now() - 3 * 3600e3).toISOString();
+          const soon = addDays(new Date().toISOString().slice(0, 10), 3);
+          const [{ count: searches }, { count: watches }] = await Promise.all([
+            db.from("search_log").select("id", { count: "exact", head: true }).gte("at", since),
+            db.from("watches").select("id", { count: "exact", head: true }).eq("active", true).lte("ski_date", soon),
+          ]);
+          if (!searches && !watches) {
+            await db.from("app_config").upsert({ key: "fb_skipped", value: new Date().toISOString(), updated_at: new Date().toISOString() });
+            return json({ skipped: true, reason: "aucune recherche depuis 3 h" });
+          }
+        }
+      }
       return json(await fbRefresh(Math.min(30, Math.max(1, +(b.limit ?? 6)))));
     }
     if (req.method === "POST" && path === "/watch-report") {
@@ -735,6 +752,8 @@ Deno.serve(async (req) => {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return json({ error: "date attendue au format AAAA-MM-JJ" }, 400);
       const days = Math.min(6, Math.max(1, +(url.searchParams.get("days") ?? 1)));
       const skiers = Math.min(20, Math.max(1, +(url.searchParams.get("skiers") ?? 4)));
+      // trace minimale (date cherchée + heure), pour adapter la fréquence de lecture Facebook ; gardée 30 jours
+      db.from("search_log").insert({ ski_date: date }).then(() => db.from("search_log").delete().lt("at", new Date(Date.now() - 30 * 864e5).toISOString()));
 
       const [prices, skipass, web, okal, share, fb] = await Promise.allSettled([
         ouikPrices(date, Math.min(days, 5), skiers),
