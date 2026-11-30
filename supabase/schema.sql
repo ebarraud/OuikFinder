@@ -5,7 +5,7 @@
 -- Règle de sécurité : toutes les tables ont RLS activé SANS politique.
 --   → le rôle « anon » (clé publique de l'appli) ne peut rien lire ni écrire directement ;
 --   → seul le relais (Edge Function « search », rôle service) y accède ;
---   → la VM passe uniquement par les 3 fonctions SECURITY DEFINER ci-dessous,
+--   → la VM passe uniquement par les 4 fonctions SECURITY DEFINER ci-dessous,
 --     protégées par sa clé (OUIKFINDER_KEY), dont seule l'empreinte sha256 est stockée.
 
 create extension if not exists pgcrypto with schema extensions;
@@ -23,15 +23,20 @@ create table if not exists public.app_config (
 );
 alter table public.app_config enable row level security;
 
--- Liens Ouik partagés depuis le téléphone (menu Partager ou case « Ajouter un lien ») ------
+-- Groupes Ouik ajoutés à la main (menu Partager ou « Ajouter un groupe Ouik reçu par message ») --
+-- owner  : identifiant anonyme de l'appareil qui l'a ajouté (créé par l'appli, en-tête x-device)
+-- public : false = visible seulement par cet appareil ; true = montré à tous les utilisateurs
 create table if not exists public.shared_links (
   id         bigint generated always as identity primary key,
-  ouik_url   text not null unique,
+  ouik_url   text not null,
   ski_date   date,
   note       text,
   source     text not null default 'partage',
+  owner      text,
+  public     boolean not null default false,
   created_at timestamptz not null default now()
 );
+create unique index if not exists shared_links_owner_url on public.shared_links (owner, ouik_url);
 alter table public.shared_links enable row level security;
 
 -- File de demandes de lecture Ouikalendar pour la VM ----------------------------------------
@@ -111,7 +116,22 @@ begin
   return query select w.ski_date, max(w.days)::int from watches w where w.active group by w.ski_date order by 1;
 end $$;
 
+-- signe de vie de la VM (toutes les 20 s, même pendant une lecture)
+create or replace function public.vm_ping(p_key text)
+returns void
+language plpgsql security definer set search_path to 'public', 'extensions' as $$
+begin
+  if encode(extensions.digest(p_key, 'sha256'), 'hex') is distinct from
+     (select value from app_config where key = 'fb_key_sha256') then
+    raise exception 'cle invalide';
+  end if;
+  insert into app_config(key, value, updated_at) values ('vm_seen', now()::text, now())
+    on conflict (key) do update set value = excluded.value, updated_at = now();
+end $$;
+
 revoke all on function public.vm_take_job(text) from public;
+revoke all on function public.vm_ping(text) from public;
+grant execute on function public.vm_ping(text) to anon;
 revoke all on function public.vm_finish_job(text, bigint, jsonb) from public;
 revoke all on function public.vm_watch_dates(text) from public;
 grant execute on function public.vm_take_job(text) to anon;
