@@ -12,7 +12,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="SerreCheap">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <link rel="stylesheet" href="style.css?v=12">
+  <link rel="stylesheet" href="style.css?v=13">
 </head>
 <body>
   <header class="top">
@@ -132,13 +132,19 @@
     </section>
 
     <!-- ======= AJOUT DE LIEN ======= -->
-    <details class="card fold">
-      <summary><h2>Tu as un lien de groupe Ouik ?</h2></summary>
-      <p class="hint">Colle-le ici (ou, sur Android, « Partager » → SerreCheap depuis Facebook). Il apparaîtra dans les recherches à sa date.</p>
+    <details class="card fold" id="addCard">
+      <summary><h2>Ajouter un groupe Ouik reçu par message</h2></summary>
+      <p class="hint">On t'a envoyé un lien de groupe Ouik (Facebook, WhatsApp, SMS…) ? SerreCheap ne peut pas le trouver tout seul : colle-le ici avec la date de ski. Il apparaîtra dans « Groupes à rejoindre » quand tu cherches cette date.</p>
       <form id="addLink" class="add">
-        <input type="url" id="addUrl" placeholder="https://www.ouik-serrechevalier.ski/group/…" required>
-        <input type="date" id="addDate" min="2026-12-05" max="2027-04-18" aria-label="Date du groupe">
-        <button type="submit">Ajouter</button>
+        <label class="field">Lien du groupe
+          <input type="url" id="addUrl" placeholder="https://www.ouik-serrechevalier.ski/group/…" required></label>
+        <label class="field">Date de ski
+          <input type="date" id="addDate" min="2026-12-05" max="2027-04-18" required></label>
+        <label class="field">Note pour toi (facultatif)
+          <input type="text" id="addNote" maxlength="200" placeholder="ex. groupe de Julie, reste 3 places"></label>
+        <label class="check"><input type="checkbox" id="addPublic"> Le montrer aussi aux autres utilisateurs de SerreCheap</label>
+        <p class="hint">Sans cette case, le groupe reste privé : il n'apparaît que sur cet appareil. Il disparaît après la date. Sur Android, tu peux aussi faire « Partager » → SerreCheap depuis le message.</p>
+        <button type="submit">Ajouter le groupe</button>
       </form>
       <p class="hint" id="addMsg"></p>
     </details>
@@ -160,11 +166,11 @@
     <div class="link">
       <div class="meta"><span class="badge"></span><span class="from"></span><span class="when"></span></div>
       <p class="snippet"></p>
-      <div class="actions"><a class="join" target="_blank" rel="noopener">Rejoindre</a><a class="open" target="_blank" rel="noopener">Voir le message</a></div>
+      <div class="actions"><a class="join" target="_blank" rel="noopener">Rejoindre</a><a class="open" target="_blank" rel="noopener">Voir le message</a><button type="button" class="remove">Retirer</button></div>
     </div>
   </template>
 
   <script src="config.js"></script>
-  <script src="app.js?v=13"></script>
+  <script src="app.js?v=14"></script>
 </body>
 </html>

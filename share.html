@@ -3,29 +3,64 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>SerreCheap – partage</title>
-  <link rel="stylesheet" href="style.css">
+  <title>SerreCheap – ajouter un groupe</title>
+  <link rel="stylesheet" href="style.css?v=13">
 </head>
 <body>
-  <main><div class="card"><p id="msg">Enregistrement du lien…</p></div></main>
+  <!-- Page ouverte par « Partager → SerreCheap » (Android) ou par le raccourci iPhone. -->
+  <main>
+    <section class="card">
+      <h2>Ajouter ce groupe Ouik</h2>
+      <p class="hint" id="msg">Lecture du lien…</p>
+      <form id="f" class="add" hidden>
+        <label class="field">Lien du groupe <input type="url" id="url" required></label>
+        <label class="field">Date de ski <input type="date" id="date" min="2026-12-05" max="2027-04-18" required></label>
+        <label class="field">Note pour toi (facultatif) <input type="text" id="note" maxlength="200"></label>
+        <label class="check"><input type="checkbox" id="pub"> Le montrer aussi aux autres utilisateurs de SerreCheap</label>
+        <p class="hint">Sans cette case, le groupe reste privé : il n'apparaît que sur cet appareil. Il disparaît après la date.</p>
+        <button type="submit">Ajouter le groupe</button>
+        <a class="hint" href="./">Annuler</a>
+      </form>
+    </section>
+  </main>
   <script src="config.js"></script>
   <script>
     (async () => {
       const { api, anonKey } = window.OUIKFINDER;
+      let device;
+      try {
+        device = localStorage.getItem("serrecheap-device");
+        if (!device) { device = crypto.randomUUID(); localStorage.setItem("serrecheap-device", device); }
+      } catch { device = crypto.randomUUID(); }
+      const headers = { Authorization: `Bearer ${anonKey}`, apikey: anonKey, "x-device": device, "Content-Type": "application/json" };
       const q = new URLSearchParams(location.search);
       const text = [q.get("title"), q.get("text"), q.get("url")].filter(Boolean).join(" ");
+      const $ = (id) => document.getElementById(id);
       try {
-        const r = await fetch(`${api}/share`, {
-          method: "POST",
-          headers: { Authorization: `Bearer ${anonKey}`, apikey: anonKey, "Content-Type": "application/json" },
-          body: JSON.stringify({ text, url: q.get("url") || undefined }),
-        });
+        // on repère le lien et une éventuelle date dans le message partagé, sans rien enregistrer
+        const r = await fetch(`${api}/share`, { method: "POST", headers, body: JSON.stringify({ text, url: q.get("url") || undefined, check: true }) });
         const j = await r.json();
         if (!r.ok) throw new Error(j.error || r.status);
-        location.replace("./?partage=ok");
+        $("url").value = j.link;
+        if (j.skiDate) $("date").value = j.skiDate;
+        $("msg").textContent = j.skiDate ? "Vérifie la date puis ajoute le groupe." : "Indique la date de ski du groupe (le message n'en contient pas).";
+        $("f").hidden = false;
       } catch (e) {
-        location.replace("./?partage=erreur&msg=" + encodeURIComponent(String(e.message || e)));
+        $("msg").textContent = `Aucun lien de groupe Ouik trouvé dans ce partage (${e.message || e}).`;
       }
+      $("f").addEventListener("submit", async (ev) => {
+        ev.preventDefault();
+        $("msg").textContent = "Ajout…";
+        try {
+          const r = await fetch(`${api}/share`, { method: "POST", headers,
+            body: JSON.stringify({ url: $("url").value, date: $("date").value, note: $("note").value, public: $("pub").checked }) });
+          const j = await r.json();
+          if (!r.ok) throw new Error(j.error || r.status);
+          location.replace("./?partage=ok");
+        } catch (e) {
+          $("msg").textContent = `Pas ajouté : ${e.message || e}`;
+        }
+      });
     })();
   </script>
 </body>

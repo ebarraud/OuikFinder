@@ -196,3 +196,7 @@ button.opt-go.on { background: var(--good-bg); color: var(--good); border-color:
 @keyframes skel { from { background-position: 200% 0; } to { background-position: -200% 0; } }
 .fresh { animation: fresh 4s ease-out; border-radius: 12px; }
 @keyframes fresh { 0%, 40% { background: #fff3c4; box-shadow: 0 0 0 6px #fff3c4; } 100% { background: transparent; box-shadow: 0 0 0 6px transparent; } }
+
+.field { display: grid; gap: 4px; font-size: .82rem; font-weight: 600; color: var(--muted); }
+.field input { padding: 11px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); font-weight: 400; color: var(--ink); }
+.link .remove { border: 1px solid var(--line); background: transparent; border-radius: 10px; padding: 6px 10px; font-size: .8rem; color: var(--muted); cursor: pointer; }
