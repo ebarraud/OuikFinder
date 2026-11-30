@@ -461,7 +461,7 @@ async function facebook(date: string, days: number): Promise<{ items: Item[]; co
   return {
     items,
     consulted: { group: "Groupes à rejoindre", name: "Groupe Facebook « Ouik Serre Chevalier » (public, lu sans compte)", url: FB_GROUP,
-      status: info ? "ok" : "pas encore lu", found: items.filter((i) => i.match !== "autre").length,
+      status: info ? "ok" : "pas encore lu", found: items.filter((i) => i.match === "exacte" || i.match === "proche").length,
       detail: at ? `dernière lecture ${at} (toutes les 2 h du jeudi au samedi, 2 fois par jour sinon)` : undefined },
   };
 }
@@ -474,6 +474,7 @@ const OFFER_RE = /\b(reste|restent|il reste|places?|rejoindre|rejoignez|rejoins|
 function isGroupOffer(it: Item) {
   if (it.ouikLink) return true;
   if (it.source === "Ouikalendar" || it.shared) return true;
+  if (it.source === "Facebook" && it.dates.length) return true; // groupe dédié à Ouik : un message daté y est presque toujours une offre ou une recherche de groupe
   return /grou?pe?|tribu|ouik/i.test(it.snippet) && OFFER_RE.test(it.snippet);
 }
 

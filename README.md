@@ -64,6 +64,7 @@ Relais Supabase – Edge Function « search » (projet ouik-serre-che)
    ├─ Grille Holiski (codée)
    ├─ Forum Skipass Serre Chevalier
    ├─ Recherche web Brave (secret BRAVE_API_KEY)
+   ├─ Groupe Facebook public, lu sans compte via Apify (pg_cron → table fb_posts)
    ├─ Liens partagés (table shared_links)
    ├─ Ouikalendar → dépose une demande dans vm_jobs et attend la VM (2 min max)
    └─ Notifications Web Push (clés VAPID dans app_config)
@@ -94,4 +95,4 @@ Le relais ne tourne que pendant une requête. La seule tâche périodique est ce
 
 Journal : `C:\OuikFinder\vm\service.log`. Détails et dépannage : [docs/technique.md](docs/technique.md#4-lecteur-ouikalendar-vm-windows).
 
-Le groupe Facebook « OUIK Serre Chevalier » **n'est pas lu** (Facebook bloque les navigateurs pilotés et la double authentification) : pour un lien vu sur Facebook, utilise « Partager » vers SerreCheap ou « Ajouter un groupe Ouik reçu par message ». Ces groupes sont **privés par défaut** (visibles seulement sur ton appareil) ; tu peux choisir de les montrer à tous.
+Le groupe Facebook public « Ouik Serre Chevalier » est **lu automatiquement, sans compte** (service Apify, plus souvent du jeudi au samedi). Pour un lien reçu ailleurs (WhatsApp, SMS, autre groupe), utilise « Partager » vers SerreCheap ou « Ajouter un groupe Ouik reçu par message ». Ces groupes sont **privés par défaut** (visibles seulement sur ton appareil) ; tu peux choisir de les montrer à tous.

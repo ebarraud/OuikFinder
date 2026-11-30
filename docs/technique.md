@@ -182,7 +182,7 @@ RLS activé partout sans politique : seul le relais (rôle service) lit et écri
 | Forum Skipass | Page des sujets de Serre Chevalier, sujets « ouik / forfait / groupe » (6 max) | Sujets dont le dernier message date d'avant 2026 ignorés. |
 | Recherche web | API Brave Search (secret `BRAVE_API_KEY`), 3 requêtes, 8 pages lues max | Facebook exclu. |
 | Groupes ajoutés à la main | Table `shared_links` | Partage Android, raccourci iPhone, formulaire « Ajouter un groupe Ouik reçu par message ». Chaque appareil voit les siens + ceux que d'autres ont choisi de montrer à tous. |
-| Facebook | **Non lu** | Abandonné : Facebook bloque les navigateurs pilotés (double authentification). |
+| Groupe Facebook « Ouik Serre Chevalier » (public, 12,7 K membres) | Lu **sans compte**, comme un visiteur, par l'outil Apify `apify/facebook-groups-scraper` (clé `apify_token` dans `app_config`). Planification pg_cron : jeudi, vendredi, samedi toutes les 2 h de 7h à 21h ; les autres jours à 8h et 18h (heure de Paris l'hiver ; décalé d'1 h l'été). `fb_refresh_call()` → `POST /search/fb-refresh` (clé `cron_secret`) → 6 dernières publications → table `fb_posts` (liens Ouik, dates repérées). Coût ≈ 0,03 $ par lecture, dans les 5 $ gratuits mensuels d'Apify. | Les liens Ouik trouvés sont vérifiés sur Ouik comme les autres ; les messages datés sans lien (« on est 4 pour le 20 janvier ») apparaissent dans « Groupes à rejoindre » avec « Voir le message ». Lecture sans compte : jugée conforme aux conditions de Meta par la justice américaine (Meta c. Bright Data, 2024). |
 
 ---
 
@@ -256,7 +256,7 @@ Journaux : `C:\OuikFinder\vm\service.log` (VM) ; Supabase → Edge Functions →
 - La capacité d'un groupe est supposée être 8 places.
 - La grille Holiski est figée au 29/11/2026, le tarif parrain (23 €) n'est pas proposé.
 - Au-delà de 5 jours, le prix Ouik est extrapolé (Ouik vend jusqu'à 5 jours : il faut 2 groupes).
-- Le groupe Facebook n'est pas lu automatiquement.
+- Le groupe Facebook est lu par un service externe (Apify) : s'il change ou si Facebook le bloque, la source « Facebook » de « Sites consultés » le montrera (date de dernière lecture). Les liens mis seulement en commentaire ne sont pas lus.
 - La surveillance dépend de la VM : VM éteinte = pas de relecture (le rappel de la veille n'est envoyé que lors d'une relecture entre 18h et 22h).
 
 ---
@@ -271,6 +271,7 @@ Journaux : `C:\OuikFinder\vm\service.log` (VM) ; Supabase → Edge Functions →
 | 29/11/2026 | lecteur v7-v9b | Lecture des vrais boutons de groupe, lien Ouik récupéré au clic, prix « €35,40 », seulement les jours demandés, seconde tentative, pas de cache si lecture incomplète, diagnostic dans le statut. |
 | 29/11/2026 | appli | Ouikalendar chargé à part (résultats en 3-5 s). |
 | 29/11/2026 | appli | Groupes Ouik plus visibles : prix provisoire/confirmé, barre de suivi fixe, emplacements en attente, mise en avant des groupes trouvés. |
+| 30/11/2026 | relais | Groupe Facebook public lu sans compte via Apify (pg_cron, plus souvent du jeudi au samedi), publications dans la table `fb_posts`. |
 | 30/11/2026 | relais | Chaque groupe est vérifié sur l'API Ouik (`/api/orders/…`) : groupes annulés écartés, nombre réel d'inscrits, prix et date limite ; les groupes ajoutés à la main deviennent comparables et surveillables. |
 | 30/11/2026 | lecteur v11b | Surveillance réparée (`vm_watch_dates` : colonne « ski_date » ambiguë, la relecture n'avait jamais tourné), groupes affichés en double par le calendrier lus une seule fois, restes de la version v12 (supervision, collecte Facebook) supprimés à l'installation. |
 | 30/11/2026 | lecteur v11 + appli | Signe de vie de la VM et redémarrage automatique si une lecture se bloque. Groupes ajoutés à la main privés par défaut (par appareil), option « montrer aux autres », bouton Retirer, formulaire plus explicite. |

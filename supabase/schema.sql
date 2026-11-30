@@ -16,6 +16,10 @@ create extension if not exists pgcrypto with schema extensions;
 --   vm_seen        dernier passage de la VM (mis à jour à chaque vm_take_job, toutes les ~4 s)
 --   vapid_public   clé publique VAPID des notifications (la même est dans web/config.js)
 --   vapid_private  clé privée VAPID (ne JAMAIS la mettre dans le dépôt)
+--   apify_token    clé API Apify (lecture du groupe Facebook)
+--   anon_key       clé publique Supabase, utilisée par la planification pg_cron
+--   cron_secret    secret partagé entre pg_cron et la route /search/fb-refresh
+--   fb_last        date et résultat de la dernière lecture Facebook
 create table if not exists public.app_config (
   key        text primary key,
   value      text not null,
@@ -73,6 +77,34 @@ create table if not exists public.watches (
   unique (endpoint, ouik_link)
 );
 alter table public.watches enable row level security;
+
+-- Publications du groupe Facebook public « Ouik Serre Chevalier » (lues sans compte via Apify) ----
+create table if not exists public.fb_posts (
+  id          text primary key,
+  url         text,
+  posted_at   timestamptz,
+  text        text,
+  ouik_links  text[] not null default '{}',
+  dates       date[] not null default '{}',
+  fetched_at  timestamptz not null default now()
+);
+alter table public.fb_posts enable row level security;
+
+-- Planification de la lecture Facebook (clés lues dans app_config : anon_key, cron_secret ; apify_token pour le relais)
+create extension if not exists pg_cron;
+create extension if not exists pg_net;
+create or replace function public.fb_refresh_call() returns void language sql security definer set search_path to 'public' as $f$
+  select net.http_post(
+    url := 'https://bjuiovhcxanjivjdcmkt.supabase.co/functions/v1/search/fb-refresh',
+    headers := jsonb_build_object('Content-Type', 'application/json',
+      'Authorization', 'Bearer ' || (select value from app_config where key = 'anon_key'),
+      'apikey', (select value from app_config where key = 'anon_key')),
+    body := jsonb_build_object('key', (select value from app_config where key = 'cron_secret')),
+    timeout_milliseconds := 150000);
+$f$;
+revoke all on function public.fb_refresh_call() from public, anon, authenticated;
+-- select cron.schedule('serrecheap-facebook-weekend', '5 6-20/2 * * 4,5,6', 'select public.fb_refresh_call()');
+-- select cron.schedule('serrecheap-facebook-semaine', '5 7,17 * * 0,1,2,3', 'select public.fb_refresh_call()');
 
 -- Fonctions appelées par la VM (HTTPS sortant uniquement, clé vérifiée par empreinte) -------
 create or replace function public.vm_take_job(p_key text)
