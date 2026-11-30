@@ -247,8 +247,34 @@
   renderWatched();
 
   // ---------- affichage ----------
+  // état de la lecture du groupe Facebook (dernière lecture, lecture sautée, prochaine lecture)
+  function renderFb(f) {
+    const box = $("fbState");
+    if (!f) { box.hidden = true; return; }
+    const ago = (iso) => {
+      const m = Math.round((Date.now() - Date.parse(iso)) / 60000);
+      return m < 1 ? "à l'instant" : m < 60 ? `il y a ${m} min` : m < 24 * 60 ? `il y a ${Math.round(m / 60)} h` : `il y a ${Math.round(m / 1440)} j`;
+    };
+    const at = (iso) => {
+      const d = new Date(iso), today = new Date().toDateString() === d.toDateString();
+      const h = d.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" }).replace(":", "h");
+      return today ? `à ${h}` : `${d.toLocaleDateString("fr-FR", { weekday: "long" })} à ${h}`;
+    };
+    const parts = [];
+    if (f.lastAt) parts.push(`<b>Groupe Facebook lu ${ago(f.lastAt)}</b> (${f.posts ?? "?"} dernières publications)`);
+    else parts.push("<b>Groupe Facebook pas encore lu</b>");
+    parts.push(f.forDate ? `${f.forDate} message${f.forDate > 1 ? "s" : ""} pour ta date${f.forDateLinks ? `, dont ${f.forDateLinks} avec un lien Ouik` : ""}` : "rien pour ta date");
+    if (f.skippedAt) parts.push(`lecture ${at(f.skippedAt)} sautée (personne ne cherchait)`);
+    if (f.next) parts.push(`prochaine lecture ${at(f.next.at)}${f.next.always ? "" : " si quelqu'un cherche d'ici là"}`);
+    const stale = !f.lastAt || Date.now() - Date.parse(f.lastAt) > 26 * 3600e3;
+    box.className = "fbstate" + (stale ? " warn" : "");
+    box.innerHTML = `<span>📘</span><span>${parts.join(" · ")}${stale ? " · la lecture semble en panne" : ""}.</span>`;
+    box.hidden = false;
+  }
+
   function render(j) {
     lastResult = j;
+    renderFb(j.facebook);
     const { date, days, skiers } = j.query;
     // prix Ouik par personne pour le séjour selon la taille du groupe (4 à 8)
     const gs = j.prices?.groupSizes || [];
