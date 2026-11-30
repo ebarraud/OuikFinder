@@ -149,6 +149,7 @@ type Item = {
   match: string;
   postedAt?: string | null;
   shared?: boolean; // ajouté à la main (case « Ajouter un groupe » ou menu Partager)
+  order?: Order;    // état réel du groupe lu sur Ouik
   mine?: boolean;   // ajouté depuis cet appareil
 };
 
@@ -423,20 +424,78 @@ function isGroupOffer(it: Item) {
   return /grou?pe?|tribu|ouik/i.test(it.snippet) && OFFER_RE.test(it.snippet);
 }
 
+// ---------- état réel d'un groupe sur Ouik ----------
+// GET {OUIK}/api/orders/{ord_…} (public, utilisé par la page du groupe) : nombre de participants, prix,
+// date, durée, date limite. 404 = groupe annulé par l'organisateur.
+type Order = { cancelled: boolean; members?: number; price?: number; start?: string; days?: number; due?: string; captain?: string | null };
+const orderCache = new Map<string, { at: number; o: Order | null }>();
+async function ouikOrder(link: string | null): Promise<Order | null> {
+  const id = String(link ?? "").match(/group\/(ord_[A-Za-z0-9-]+)/)?.[1];
+  if (!id) return null;
+  const c = orderCache.get(id);
+  if (c && Date.now() - c.at < 120_000) return c.o;
+  let o: Order | null = null;
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), 8000);
+  try {
+    const r = await fetch(`${OUIK}/api/orders/${id}`, { headers: { "User-Agent": UA, Accept: "application/json" }, signal: ctrl.signal });
+    if (r.status === 404) o = { cancelled: true };
+    else if (r.ok) {
+      const j = await r.json();
+      const cap = j.captain ?? (j.contributors ?? []).find((x: any) => x.isCaptain);
+      o = {
+        cancelled: !/confirm/i.test(String(j.status ?? "")) || (j.dueDate && Date.parse(j.dueDate) < Date.now()),
+        members: +j.nbPerson || 0,
+        price: (+j.price || 0) / 100,
+        start: j.start,
+        days: +j.range || 1,
+        due: j.dueDate ?? null,
+        captain: cap ? `${cap.firstName ?? ""}${cap.lastName ? " " + String(cap.lastName)[0] + "." : ""}`.trim() || null : null,
+      };
+    }
+  } catch { /* Ouik ne répond pas : état inconnu */ } finally { clearTimeout(t); }
+  orderCache.set(id, { at: Date.now(), o });
+  return o;
+}
+
+/** Vérifie sur Ouik chaque groupe trouvé : écarte les groupes annulés ou expirés, ajoute l'état réel aux autres. */
+async function verifyGroups(items: Item[], date: string, days: number) {
+  const links = [...new Set(items.map((it) => cleanOuik(it.ouikLink)).filter((l): l is string => !!l && /\/group\/ord_/.test(l)))].slice(0, 30);
+  const orders = new Map(await Promise.all(links.map(async (l) => [l, await ouikOrder(l)] as const)));
+  let removed = 0;
+  const kept = items.filter((it) => {
+    const o = orders.get(cleanOuik(it.ouikLink) ?? "");
+    if (!o) return true;
+    if (o.cancelled) { removed++; return false; }
+    it.order = o;
+    if (o.start) {
+      it.dates = Array.from({ length: o.days ?? 1 }, (_, i) => addDays(o.start!, i));
+      it.match = matchLevel(it.dates, date, days);
+    }
+    return true;
+  });
+  return { kept, removed };
+}
+
 // ---------- groupes Ouik à rejoindre → options d'achat ----------
 function joinOptions(items: Item[], days: number) {
   const out: any[] = [];
+  const seen = new Set<string>();
   for (const l of items) {
     if (!l.ouikLink || l.match !== "exacte" || /\bcomplet\b/i.test(l.snippet)) continue;
-    const pr = priceIn(l.snippet);
+    const key = cleanOuik(l.ouikLink)!;
+    if (seen.has(key)) continue;
+    const o = l.order;
+    const pr = o?.price || priceIn(l.snippet);
     if (pr == null) continue;
-    const places = l.snippet.match(/(\d+)\s*places? disponibles?/i)?.[1];
-    const captain = l.snippet.match(/Capitaine\s+(.+?)\s+Places/i)?.[1];
+    const places = o?.members != null ? String(Math.max(0, 8 - o.members)) : l.snippet.match(/(\d+)\s*places? disponibles?/i)?.[1];
+    const captain = o?.captain ?? l.snippet.match(/Capitaine\s+(.+?)\s+Places/i)?.[1];
+    seen.add(key);
     out.push({
-      kind: "join", places: places ? +places : null, captain: captain ?? null, listed: pr,
+      kind: "join", places: places ? +places : null, captain: captain ?? null, listed: pr, verified: !!o, due: o?.due ?? null,
       label: `Rejoindre le groupe Ouik${captain ? ` de ${captain}` : ""}${places ? ` (${places} place${+places > 1 ? "s" : ""})` : ""}`,
       total: +(pr * days).toFixed(2), perDay: pr, url: l.ouikLink,
-      note: `Trouvé sur ${l.source}. Le prix baisse encore si d'autres rejoignent le groupe.`,
+      note: `Trouvé : ${l.source}${o ? ", vérifié sur Ouik" : ""}. Le prix baisse encore si d'autres rejoignent le groupe.`,
     });
   }
   return out;
@@ -492,9 +551,19 @@ async function watchReport(date: string, items: any[]) {
     const { size, ref } = await watchPrices(date, w.days, w.holiski_pass);
     const who = w.captain ? `le groupe de ${w.captain}` : "le groupe";
     const Who = who[0].toUpperCase() + who.slice(1);
-    const g = items.find((x) => cleanOuik(x.ouikLink) === w.ouik_link);
     const msgs: [string, string][] = [];
-    if (!g) {
+    const o = await ouikOrder(w.ouik_link);
+    let g: any = items.find((x) => cleanOuik(x.ouikLink) === w.ouik_link);
+    if (o?.cancelled) {
+      if (!st.cancelled) msgs.push([`${Who} a été annulé`, `L'organisateur a annulé ce groupe sur Ouik. Pour le ${frDay(date)}, ${ref.label} reste à ${eur(ref.total)}.`]);
+      st.cancelled = true;
+      g = null; st.seen = false; // pas de message « a disparu » en plus
+    } else if (o?.members != null) {
+      g = { text: `${Math.max(0, 8 - o.members)} places disponibles` }; // état réel, prioritaire sur Ouikalendar
+    }
+    if (st.cancelled) {
+      // rien de plus à surveiller
+    } else if (!g) {
       if (st.seen && !st.gone) msgs.push([`${Who} a disparu`, `Il n'est plus sur Ouikalendar (complet ou supprimé). Pour le ${frDay(date)}, ${ref.label} reste à ${eur(ref.total)}.`]);
       st.gone = true;
     } else {
@@ -525,7 +594,7 @@ async function watchReport(date: string, items: any[]) {
         : [`Demain : pars sur ${ref.label}`, `${Who} n'a pas assez grossi${st.now ? ` (${eur(st.now)} pour toi)` : ""} : ${ref.label} à ${eur(ref.total)} reste le moins cher.`]);
     }
     for (const [t, b] of msgs) if (await push(w, t, b, w.ouik_link)) sent++;
-    await db.from("watches").update({ state: st, active: today < date }).eq("id", w.id);
+    await db.from("watches").update({ state: st, active: today < date && !st.cancelled }).eq("id", w.id);
   }
   return { watches: ws?.length ?? 0, sent };
 }
@@ -595,8 +664,9 @@ Deno.serve(async (req) => {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return json({ error: "date attendue au format AAAA-MM-JJ" }, 400);
       const days = Math.min(6, Math.max(1, +(url.searchParams.get("days") ?? 1)));
       const ok = await ouikalendar(date, days);
-      const links = ok.items.filter((it) => it.match !== "autre");
-      return json({ status: ok.status, links, options: joinOptions(links, days) });
+      const { kept, removed } = await verifyGroups(ok.items, date, days);
+      const links = kept.filter((it) => it.match !== "autre");
+      return json({ status: ok.status + (removed ? ` · ${removed} groupe(s) annulé(s) sur Ouik écarté(s)` : ""), links, options: joinOptions(links, days), removed });
     }
 
     if (req.method === "GET" && (path === "/" || path === "")) {
@@ -616,7 +686,7 @@ Deno.serve(async (req) => {
       const okRes = val(okal, { status: "erreur", items: [] as Item[] });
       const skp = val(skipass, { items: [] as Item[], pages: [] as Consulted[] });
       const wb = val(web, { items: [] as Item[], pages: [] as Consulted[] });
-      const all = [...val(share, []), ...okRes.items, ...skp.items, ...wb.items];
+      const { kept: all, removed } = await verifyGroups([...val(share, []), ...okRes.items, ...skp.items, ...wb.items], date, days);
       const dedup = [...new Map(all.map((it) => [(it.ouikLink ?? it.page) + "|" + it.snippet.slice(0, 60), it])).values()]
         .filter(isGroupOffer)
         .filter((it) => it.match !== "autre")
@@ -665,6 +735,8 @@ Deno.serve(async (req) => {
           status: okRes.status, found: okRes.items.length },
         { group: "Groupes à rejoindre", name: "Groupes ajoutés à la main (les tiens et ceux que d'autres ont choisi de partager)", url: "https://ebarraud.github.io/OuikFinder/",
           status: "ok", found: nShared },
+        { group: "Groupes à rejoindre", name: "Ouik – vérification de chaque groupe trouvé (annulé ?, inscrits, prix)", url: `${OUIK}/`,
+          status: "ok", detail: removed ? `${removed} groupe(s) annulé(s) écarté(s)` : "aucun groupe annulé" },
         ...skp.pages,
         ...(Deno.env.get("BRAVE_API_KEY") ? wb.pages : [{ group: "Recherche web", name: "Brave Search", url: "https://brave.com/search/api/", status: "non configuré" }]),
       ];

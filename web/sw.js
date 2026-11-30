@@ -1,6 +1,6 @@
 // Garde l'interface en cache ; les recherches passent toujours par le réseau.
-const CACHE = "serrecheap-v8";
-const SHELL = ["./", "index.html", "style.css?v=13", "app.js?v=14", "config.js", "share.html", "manifest.webmanifest",
+const CACHE = "serrecheap-v9";
+const SHELL = ["./", "index.html", "style.css?v=13", "app.js?v=15", "config.js", "share.html", "manifest.webmanifest",
   "icons/icon-192.png?v=2", "icons/icon-512.png?v=2"];
 
 self.addEventListener("install", (e) => {

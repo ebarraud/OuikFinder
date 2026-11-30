@@ -94,6 +94,14 @@ Toutes les routes demandent les en-têtes `Authorization: Bearer <anonKey>` et `
 - `links[]` : groupes à rejoindre `{source, page, ouikLink, snippet, dates, match}` ; `match` ∈ `exacte`, `proche` (≤ 3 jours), `même mois`, `inconnue`. Filtre `isGroupOffer` : on ne garde qu'un lien de groupe Ouik, une fiche Ouikalendar, un lien partagé, ou un message qui propose/cherche vraiment un groupe (mots « places », « rejoindre », « on est 3 », « je cherche »…). Les articles qui parlent seulement de Ouik sont écartés.
 - `consulted[]` : toutes les sources interrogées `{group, name, url, status, found?, detail?}`.
 
+### Vérification des groupes sur Ouik
+Chaque groupe trouvé (Ouikalendar, ajouté à la main, forums) est vérifié sur l'API publique de Ouik, celle qu'utilise la page du groupe : `GET https://www.ouik-serrechevalier.ski/api/orders/{ord_…}`.
+- **404** → le groupe a été annulé par l'organisateur : il est retiré des résultats (même s'il reste affiché sur Ouikalendar).
+- `status` différent de `confirmed`, ou `dueDate` dépassée → plus rejoignable : retiré.
+- Sinon on utilise l'état réel : `nbPerson` (inscrits), `price` (prix actuel par personne et par jour, en centimes), `start` et `range` (date et durée), `dueDate` (date limite pour rejoindre), prénom + initiale du capitaine. Les noms des autres participants ne sont ni lus ni stockés.
+- Résultat gardé 2 min. Si Ouik ne répond pas, le groupe est gardé avec les infos de Ouikalendar.
+- La surveillance utilise aussi cette API : notification « a été annulé » et arrêt de la surveillance si le groupe disparaît de Ouik.
+
 ### Détails
 - Prix Ouik : un appel par taille (4 à 8) à partir de `date − 7 jours` (ou demain), cache 10 min dans la fonction, seconde tentative si Ouik ne répond pas en 20 s.
 - Liens Ouik normalisés par `cleanOuik()` (Ouikalendar écrit parfois `…ski//group/…`).
@@ -263,6 +271,7 @@ Journaux : `C:\OuikFinder\vm\service.log` (VM) ; Supabase → Edge Functions →
 | 29/11/2026 | lecteur v7-v9b | Lecture des vrais boutons de groupe, lien Ouik récupéré au clic, prix « €35,40 », seulement les jours demandés, seconde tentative, pas de cache si lecture incomplète, diagnostic dans le statut. |
 | 29/11/2026 | appli | Ouikalendar chargé à part (résultats en 3-5 s). |
 | 29/11/2026 | appli | Groupes Ouik plus visibles : prix provisoire/confirmé, barre de suivi fixe, emplacements en attente, mise en avant des groupes trouvés. |
+| 30/11/2026 | relais | Chaque groupe est vérifié sur l'API Ouik (`/api/orders/…`) : groupes annulés écartés, nombre réel d'inscrits, prix et date limite ; les groupes ajoutés à la main deviennent comparables et surveillables. |
 | 30/11/2026 | lecteur v11b | Surveillance réparée (`vm_watch_dates` : colonne « ski_date » ambiguë, la relecture n'avait jamais tourné), groupes affichés en double par le calendrier lus une seule fois, restes de la version v12 (supervision, collecte Facebook) supprimés à l'installation. |
 | 30/11/2026 | lecteur v11 + appli | Signe de vie de la VM et redémarrage automatique si une lecture se bloque. Groupes ajoutés à la main privés par défaut (par appareil), option « montrer aux autres », bouton Retirer, formulaire plus explicite. |
 | 29/11/2026 | lecteur v10 | Prix d'un groupe selon son remplissage, seuil face à Holiski / prix public, abonnement Holiski, groupes de moins de 4 traités à part, surveillance avec notifications (relecture toutes les 2 h, rappel la veille). |
