@@ -413,7 +413,11 @@
         const cap = l.snippet.match(/Capitaine\s+(.+?)\s+Places/i)?.[1];
         const nb = l.snippet.match(/(\d+)\s*places? disponibles?/i)?.[1];
         const pr = l.snippet.match(/Prix\s*€?\s*(\d+(?:[.,]\d+)?)/i)?.[1];
-        n.querySelector(".snippet").textContent = cap
+        const o = l.order;
+        n.querySelector(".snippet").textContent = o && o.members != null
+          ? [o.captain ? `Groupe de ${o.captain}` : "Groupe Ouik", `${o.members} inscrit${o.members > 1 ? "s" : ""}, ${Math.max(0, 8 - o.members)} place${8 - o.members > 1 ? "s" : ""} libre${8 - o.members > 1 ? "s" : ""}`,
+              o.price ? `${euro(o.price)} aujourd'hui` : null, o.due ? `à rejoindre avant le ${fr(o.due.slice(0, 10), { weekday: "short", day: "numeric", month: "short" })}` : null, "✓ vérifié sur Ouik"].filter(Boolean).join(" · ")
+          : cap
           ? [`Groupe de ${cap}`, nb ? `${nb} place${+nb > 1 ? "s" : ""} libre${+nb > 1 ? "s" : ""} (${8 - +nb} inscrit${8 - +nb > 1 ? "s" : ""})` : null, pr ? `${pr.replace(".", ",")} € affiché` : null].filter(Boolean).join(" · ")
           : l.snippet;
         const jl = safeUrl(l.ouikLink), pl = safeUrl(l.page);
