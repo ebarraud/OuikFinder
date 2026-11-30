@@ -264,8 +264,7 @@
     if (f.lastAt) parts.push(`<b>Groupe Facebook lu ${ago(f.lastAt)}</b> (${f.posts ?? "?"} dernières publications)`);
     else parts.push("<b>Groupe Facebook pas encore lu</b>");
     const n = (k, l) => `${k} message${k > 1 ? "s" : ""}${l ? ` (dont ${l} avec un lien Ouik)` : ""}`;
-    parts.push(f.forDate ? `${n(f.forDate, f.forDateLinks)} pour le jour même` : "aucun message pour le jour même");
-    if (f.near) parts.push(`${n(f.near, f.nearLinks)} pour un jour proche (± 3 jours)`);
+    parts.push(f.forDate ? `${n(f.forDate, f.forDateLinks)} pour ta date` : "aucun message pour ta date");
     if (f.skippedAt) parts.push(`lecture ${at(f.skippedAt)} sautée (personne ne cherchait)`);
     if (f.next) parts.push(`prochaine lecture ${at(f.next.at)}${f.next.always ? "" : " si quelqu'un cherche d'ici là"}`);
     const stale = !f.lastAt || Date.now() - Date.parse(f.lastAt) > 26 * 3600e3;
@@ -465,17 +464,18 @@
         } else rm.remove();
         return n;
       });
-      // messages d'autres jours du même mois : repliés, pour ne pas les confondre avec ta date
-      const main = nodes.filter((_, i) => links[i].match !== "même mois");
-      const other = nodes.filter((_, i) => links[i].match === "même mois");
+      // un forfait Ouik ne vaut que pour son jour : seuls les groupes de ta date sont affichés,
+      // les autres (jours proches, même mois, date inconnue) sont repliés en dessous
+      const main = nodes.filter((_, i) => links[i].match === "exacte");
+      const other = nodes.filter((_, i) => links[i].match !== "exacte");
       const more = [];
       if (other.length) {
         const d = el("details", "more");
-        d.append(el("summary", "", `${other.length} autre${other.length > 1 ? "s" : ""} message${other.length > 1 ? "s" : ""} du même mois, pour d'autres dates`));
+        d.append(el("summary", "", `${other.length} message${other.length > 1 ? "s" : ""} pour d'autres dates (pas utilisable${other.length > 1 ? "s" : ""} pour ta sortie)`));
         d.append(...other);
         more.push(d);
       }
-      if (!main.length && !ouik.pending) main.push(el("p", "hint", "Aucun groupe pour ta date ni pour les jours proches."));
+      if (!main.length && !ouik.pending) main.push(el("p", "hint", "Aucun groupe Ouik pour ta date pour l'instant."));
       box.replaceChildren(...(ouik.pending ? [el("div", "skel", "Groupes Ouik en cours de lecture…")] : []), ...main, ...more);
       $("linkCount").textContent = links.length - other.length;
     }
