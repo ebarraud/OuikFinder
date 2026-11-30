@@ -309,7 +309,8 @@
     const ready = opts.filter(isReady).sort((a, b) => a.total - b.total);
     const best = ready[0];
     const actions = opts.filter((o) => !isReady(o) && o.kind !== "join" && best && o.total < best.total).sort((a, b) => a.total - b.total);
-    const refName = !best ? "" : best.kind === "holiski" ? "Holiski" : best.kind === "public" ? "le prix public" : best.label;
+    const refName = !best ? "" : best.kind === "holiski" ? "Holiski" : best.kind === "public" ? "le prix public"
+      : best.kind === "join" ? (best.captain ? `le groupe de ${best.captain}` : "l'autre groupe") : best.label;
     // groupes existants qui peuvent passer devant s'ils grossissent
     const grow = opts.filter((o) => o.kind === "join" && o.fits !== false && o !== best && o.full != null && best && o.full < best.total);
     for (const o of grow) {
@@ -432,7 +433,7 @@
         const n = tpl.content.firstElementChild.cloneNode(true);
         if (l.ouikLink && ouik.fresh.has(l.ouikLink)) n.classList.add("fresh");
         const b = n.querySelector(".badge");
-        b.textContent = { exacte: "Ta date", proche: "Date proche", "même mois": "Même mois" }[l.match] ?? "Date à vérifier";
+        b.textContent = { exacte: "Ta date", "durée différente": "Autre durée", proche: "Date proche", "même mois": "Même mois" }[l.match] ?? "Date à vérifier";
         b.dataset.m = l.match;
         n.querySelector(".from").textContent = l.source;
         n.querySelector(".when").textContent = (l.dates || []).slice(0, 3).map((d) => fr(d)).join(", ");
@@ -442,7 +443,7 @@
         const pr = l.snippet.match(/Prix\s*€?\s*(\d+(?:[.,]\d+)?)/i)?.[1];
         const o = l.order;
         n.querySelector(".snippet").textContent = o && o.members != null
-          ? [o.captain ? `Groupe de ${o.captain}` : "Groupe Ouik", `${o.members} inscrit${o.members > 1 ? "s" : ""}, ${Math.max(0, 8 - o.members)} place${8 - o.members > 1 ? "s" : ""} libre${8 - o.members > 1 ? "s" : ""}`,
+          ? [o.captain ? `Groupe de ${o.captain}` : "Groupe Ouik", `pass ${o.days > 1 ? `${o.days} jours` : "1 jour"}`, `${o.members} inscrit${o.members > 1 ? "s" : ""}, ${Math.max(0, 8 - o.members)} place${8 - o.members > 1 ? "s" : ""} libre${8 - o.members > 1 ? "s" : ""}`,
               o.price ? `${euro(o.price)} aujourd'hui` : null, o.due ? `à rejoindre avant le ${fr(o.due.slice(0, 10), { weekday: "short", day: "numeric", month: "short" })}` : null, "✓ vérifié sur Ouik"].filter(Boolean).join(" · ")
           : cap
           ? [`Groupe de ${cap}`, nb ? `${nb} place${+nb > 1 ? "s" : ""} libre${+nb > 1 ? "s" : ""} (${8 - +nb} inscrit${8 - +nb > 1 ? "s" : ""})` : null, pr ? `${pr.replace(".", ",")} € affiché` : null].filter(Boolean).join(" · ")
