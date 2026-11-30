@@ -413,6 +413,59 @@ async function shared(date: string, days: number, device: string | null): Promis
   }).filter((it) => it.match !== "autre");
 }
 
+// ---------- 5. Groupe Facebook public « Ouik Serre Chevalier » ----------
+// Lu sans compte Facebook (comme un visiteur) par l'outil Apify « facebook-groups-scraper » : jeudi, vendredi, samedi
+// toutes les 2 h de 7h à 21h, les autres jours à 8h et 18h (pg_cron → fb_refresh_call() → POST /search/fb-refresh). Les publications sont gardées dans la table fb_posts.
+const FB_GROUP = "https://www.facebook.com/groups/484792575772143/";
+async function fbRefresh(limit = 6) {
+  const { data: t } = await db.from("app_config").select("value").eq("key", "apify_token").single();
+  if (!t?.value) return { error: "clé Apify absente" };
+  const r = await fetch(
+    `https://api.apify.com/v2/acts/apify~facebook-groups-scraper/run-sync-get-dataset-items?token=${t.value}&maxTotalChargeUsd=0.1&timeout=120`,
+    { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ startUrls: [{ url: FB_GROUP }], resultsLimit: limit, viewOption: "CHRONOLOGICAL" }) },
+  );
+  if (!r.ok) return { error: `Apify ${r.status}` };
+  const posts: any[] = await r.json();
+  const rows = posts.filter((p) => p.id || p.url).map((p) => {
+    const raw = JSON.stringify(p);
+    const links = [...new Set((raw.match(/https?:\\?\/\\?\/(?:www\.)?ouik-serrechevalier\.ski\\?\/+group\\?\/ord_[A-Za-z0-9-]+/gi) ?? [])
+      .map((u) => cleanOuik(u.replace(/\\/g, ""))!))];
+    const text = String(p.text ?? "");
+    return { id: String(p.id ?? p.url), url: p.url ?? null, posted_at: p.time ?? null, text: text.slice(0, 2000),
+      ouik_links: links, dates: findDates(text), fetched_at: new Date().toISOString() };
+  });
+  if (rows.length) await db.from("fb_posts").upsert(rows, { onConflict: "id" });
+  await db.from("fb_posts").delete().lt("posted_at", new Date(Date.now() - 60 * 864e5).toISOString());
+  await db.from("app_config").upsert({ key: "fb_last", value: JSON.stringify({ at: new Date().toISOString(), posts: rows.length, links: rows.reduce((n, x) => n + x.ouik_links.length, 0) }), updated_at: new Date().toISOString() });
+  return { posts: rows.length, links: rows.reduce((n, x) => n + x.ouik_links.length, 0) };
+}
+
+async function facebook(date: string, days: number): Promise<{ items: Item[]; consulted: Consulted }> {
+  const since = new Date(Date.now() - 45 * 864e5).toISOString();
+  const [{ data }, last] = await Promise.all([
+    db.from("fb_posts").select("*").gte("posted_at", since).order("posted_at", { ascending: false }).limit(200),
+    config("fb_last"),
+  ]);
+  const items: Item[] = [];
+  for (const p of data ?? []) {
+    const dates: string[] = p.dates ?? [];
+    const snippet = String(p.text ?? "").replace(/\s+/g, " ").slice(0, 220) || "Publication du groupe Facebook";
+    const base = { source: "Facebook", page: p.url ?? FB_GROUP, snippet, dates, match: matchLevel(dates, date, days), postedAt: p.posted_at };
+    if (p.ouik_links?.length) for (const l of p.ouik_links) items.push({ ...base, ouikLink: l });
+    else items.push({ ...base, ouikLink: null });
+  }
+  let info: any = null;
+  try { info = last ? JSON.parse(last.value) : null; } catch { /* */ }
+  const at = info?.at ? new Date(info.at).toLocaleString("fr-FR", { timeZone: "Europe/Paris", weekday: "short", hour: "2-digit", minute: "2-digit" }) : null;
+  return {
+    items,
+    consulted: { group: "Groupes à rejoindre", name: "Groupe Facebook « Ouik Serre Chevalier » (public, lu sans compte)", url: FB_GROUP,
+      status: info ? "ok" : "pas encore lu", found: items.filter((i) => i.match !== "autre").length,
+      detail: at ? `dernière lecture ${at} (toutes les 2 h du jeudi au samedi, 2 fois par jour sinon)` : undefined },
+  };
+}
+
 // ---------- vraie proposition de groupe ? ----------
 // On ne garde que : un lien de groupe Ouik, une fiche Ouikalendar, un lien partagé,
 // ou un message qui propose / cherche un groupe (places, rejoindre, on est 3…).
@@ -651,6 +704,13 @@ Deno.serve(async (req) => {
       await db.from("watches").update({ active: false }).eq("endpoint", String(b.endpoint ?? "")).eq("ouik_link", cleanOuik(b.ouikLink) ?? "");
       return json({ ok: true });
     }
+    if (req.method === "POST" && path === "/fb-refresh") {
+      // appelé par pg_cron (clé cron_secret) ; ?limit= pour un essai plus large
+      const b = await req.json().catch(() => ({}));
+      const sec = await config("cron_secret");
+      if (!b.key || b.key !== sec?.value) return json({ error: "clé invalide" }, 403);
+      return json(await fbRefresh(Math.min(30, Math.max(1, +(b.limit ?? 6)))));
+    }
     if (req.method === "POST" && path === "/watch-report") {
       const b = await req.json();
       const { data: k } = await db.from("app_config").select("value").eq("key", "fb_key_sha256").single();
@@ -675,18 +735,20 @@ Deno.serve(async (req) => {
       const days = Math.min(6, Math.max(1, +(url.searchParams.get("days") ?? 1)));
       const skiers = Math.min(20, Math.max(1, +(url.searchParams.get("skiers") ?? 4)));
 
-      const [prices, skipass, web, okal, share] = await Promise.allSettled([
+      const [prices, skipass, web, okal, share, fb] = await Promise.allSettled([
         ouikPrices(date, Math.min(days, 5), skiers),
         skipassForum(date, days),
         braveSearch(date, days),
         url.searchParams.get("vm") === "0" ? Promise.resolve({ status: "en cours (résultat séparé)", items: [] as Item[] }) : ouikalendar(date, days),
         shared(date, days, deviceOf(req)),
+        facebook(date, days),
       ]);
       const val = <T>(p: PromiseSettledResult<T>, d: T) => (p.status === "fulfilled" ? p.value : d);
       const okRes = val(okal, { status: "erreur", items: [] as Item[] });
       const skp = val(skipass, { items: [] as Item[], pages: [] as Consulted[] });
       const wb = val(web, { items: [] as Item[], pages: [] as Consulted[] });
-      const { kept: all, removed } = await verifyGroups([...val(share, []), ...okRes.items, ...skp.items, ...wb.items], date, days);
+      const fbRes = val(fb, { items: [] as Item[], consulted: { group: "Groupes à rejoindre", name: "Groupe Facebook « Ouik Serre Chevalier »", url: FB_GROUP, status: "indisponible" } as Consulted });
+      const { kept: all, removed } = await verifyGroups([...val(share, []), ...okRes.items, ...fbRes.items, ...skp.items, ...wb.items], date, days);
       const dedup = [...new Map(all.map((it) => [(it.ouikLink ?? it.page) + "|" + it.snippet.slice(0, 60), it])).values()]
         .filter(isGroupOffer)
         .filter((it) => it.match !== "autre")
@@ -737,6 +799,7 @@ Deno.serve(async (req) => {
           status: "ok", found: nShared },
         { group: "Groupes à rejoindre", name: "Ouik – vérification de chaque groupe trouvé (annulé ?, inscrits, prix)", url: `${OUIK}/`,
           status: "ok", detail: removed ? `${removed} groupe(s) annulé(s) écarté(s)` : "aucun groupe annulé" },
+        fbRes.consulted,
         ...skp.pages,
         ...(Deno.env.get("BRAVE_API_KEY") ? wb.pages : [{ group: "Recherche web", name: "Brave Search", url: "https://brave.com/search/api/", status: "non configuré" }]),
       ];
