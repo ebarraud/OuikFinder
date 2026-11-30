@@ -107,12 +107,13 @@ end $$;
 create or replace function public.vm_watch_dates(p_key text)
 returns table(ski_date date, days int)
 language plpgsql security definer set search_path to 'public', 'extensions' as $$
+#variable_conflict use_column  -- les colonnes de sortie portent le même nom que celles de watches
 begin
   if encode(extensions.digest(p_key, 'sha256'), 'hex') is distinct from
      (select value from app_config where key = 'fb_key_sha256') then
     raise exception 'cle invalide';
   end if;
-  update watches set active = false where active and ski_date < (now() at time zone 'Europe/Paris')::date;
+  update watches w set active = false where w.active and w.ski_date < (now() at time zone 'Europe/Paris')::date;
   return query select w.ski_date, max(w.days)::int from watches w where w.active group by w.ski_date order by 1;
 end $$;
 
