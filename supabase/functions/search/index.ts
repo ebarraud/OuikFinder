@@ -11,6 +11,7 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 import webpush from "npm:web-push@3.6.7";
 
 const OUIK = "https://www.ouik-serrechevalier.ski";
+const MAX_OUIK_GROUP = 8;
 const UA = "OuikFinder/1.0 (usage perso, recherche ponctuelle)";
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -229,7 +230,7 @@ async function ouikPrices(date: string, days: number, skiers: number) {
       total: ok ? +per.reduce((s, p) => s + p!.price, 0).toFixed(2) : null,
     };
   });
-  const yourSize = Math.min(8, Math.max(4, skiers));
+  const yourSize = Math.min(MAX_OUIK_GROUP, Math.max(4, skiers));
   const cal = cals[sizes.indexOf(yourSize)];
   const window = cal.filter((x) => x.date >= addDays(date, -7) && x.date <= addDays(date, 7));
   const pub = cal[0]?.public ?? 68;
@@ -766,10 +767,11 @@ Deno.serve(async (req) => {
       const date = url.searchParams.get("date") ?? "";
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return json({ error: "date attendue au format AAAA-MM-JJ" }, 400);
       const days = Math.min(6, Math.max(1, +(url.searchParams.get("days") ?? 1)));
+      const skiers = +(url.searchParams.get("skiers") ?? 1);
       const ok = await ouikalendar(date, days);
       const { kept, removed } = await verifyGroups(ok.items, date, days);
       const links = kept.filter((it) => it.match !== "autre");
-      return json({ status: ok.status + (removed ? ` · ${removed} groupe(s) annulé(s) sur Ouik écarté(s)` : ""), links, options: joinOptions(links, days), removed });
+      return json({ status: ok.status + (removed ? ` · ${removed} groupe(s) annulé(s) sur Ouik écarté(s)` : ""), links, options: skiers > MAX_OUIK_GROUP ? [] : joinOptions(links, days), removed });
     }
 
     if (req.method === "GET" && (path === "/" || path === "")) {
@@ -809,14 +811,14 @@ Deno.serve(async (req) => {
       const pub = p?.publicDay ?? 68;
       add("public", "Prix public (guichet ou e-shop)", pub * days, "https://www.serrechevalier-pass.com/",
         "Tarif fixe de la saison, sans condition.");
-      if (p?.ok) {
+      if (p?.ok && skiers <= MAX_OUIK_GROUP) {
         const mine = p.groupSizes.find((g) => g.persons === p.yourSize);
         if (mine?.perDay != null) {
           add("ouik", `Créer ton groupe Ouik à ${p.yourSize}`, mine.perDay * days, `${OUIK}/organize`,
             skiers < 4 ? `Il faut être au moins 4 : trouve ${4 - skiers} skieur(s) de plus.` : days > 5 ? "Ouik va jusqu'à 5 jours : prends 2 groupes." : undefined);
         }
         const eight = p.groupSizes.find((g) => g.persons === 8);
-        if (eight?.perDay != null && p.yourSize < 8) {
+        if (eight?.perDay != null && p.yourSize < MAX_OUIK_GROUP) {
           add("ouik8", "Groupe Ouik complet à 8", eight.perDay * days, `${OUIK}/organize`,
             `Si vous complétez le groupe jusqu'à 8 (ou rejoignez un groupe de 8).`);
         }
@@ -826,7 +828,7 @@ Deno.serve(async (req) => {
         add("holiski", "Holiski (ski à la carte)", hol.reduce((s, x) => s + x!, 0), "https://www.holiskiserrechevalier.com/",
           "Prix adulte 18-64 ans, plus l'abonnement Holiski de la saison : 29 € (23 € avec un parrain).");
       }
-      options.push(...joinOptions(dedup, days));
+      if (skiers <= MAX_OUIK_GROUP) options.push(...joinOptions(dedup, days));
       options.sort((a, b) => a.total - b.total);
 
       // ----- tout ce qui a été consulté pour cette recherche -----

@@ -19,6 +19,7 @@
   const addDays = (iso, n) => { const d = new Date(iso + "T12:00:00"); d.setDate(d.getDate() + n); return d.toLocaleDateString("sv-SE"); };
   const safeUrl = (u) => (typeof u === "string" && /^https:\/\//i.test(u) ? u : null);
   const SEASON_START = "2026-12-05", SEASON_END = "2027-04-18";
+  const MAX_OUIK_GROUP = 8;
 
   // ---------- état du formulaire ----------
   const state = { date: null, days: 1, skiers: 1, holiskiPass: false };
@@ -280,7 +281,10 @@
     const gs = j.prices?.groupSizes || [];
     const k = days / Math.min(days, 5);
     const size = (n) => { const g = gs.find((x) => x.persons === n); return g?.total != null ? +(g.total * k).toFixed(2) : null; };
-    const opts = (j.options || []).map((o) => ({ ...o }));
+    const fitsOuikGroup = skiers <= MAX_OUIK_GROUP;
+    const opts = (j.options || [])
+      .filter((o) => fitsOuikGroup || o.kind === "public" || o.kind === "holiski")
+      .map((o) => ({ ...o }));
     for (const o of opts) {
       if (o.kind === "holiski") {
         if (!state.holiskiPass) {
@@ -320,7 +324,7 @@
     // meilleur prix disponible maintenant
     const period = days > 1 ? `du ${fr(date, { day: "numeric", month: "short" })} au ${fr(addDays(date, days - 1), { day: "numeric", month: "short" })}` : `le ${longDate(date)}`;
     const hs = $("heroStatus");
-    hs.hidden = !ouik.pending && !ouik.done;
+    hs.hidden = !fitsOuikGroup || (!ouik.pending && !ouik.done);
     hs.className = "hero-status" + (ouik.done ? " ok" : "");
     if (ouik.pending) ouikTick(); else if (ouik.done) hs.textContent = "✓ Meilleur prix confirmé · groupes Ouik vérifiés";
     $("heroKicker").textContent = `Disponible tout de suite ${period}${skiers > 1 ? ` · ${skiers} skieurs` : ""}`;
@@ -333,7 +337,11 @@
     } else {
       $("heroSaving").hidden = true;
     }
-    $("heroNote").textContent = [days > 1 ? `${euro(best?.perDay)} par jour et par personne.` : "", best?.note || ""].filter(Boolean).join(" ");
+    $("heroNote").textContent = [
+      days > 1 ? `${euro(best?.perDay)} par jour et par personne.` : "",
+      best?.note || "",
+      fitsOuikGroup ? "" : `Un groupe Ouik peut accueillir jusqu’à ${MAX_OUIK_GROUP} skieurs.`,
+    ].filter(Boolean).join(" ");
     const go = $("heroGo");
     const u = safeUrl(best?.url);
     go.hidden = !u;
@@ -349,7 +357,7 @@
       if (o.kind === "ouik8") return skiers >= 4 ? `Complète ton groupe Ouik jusqu'à 8 personnes (${8 - skiers} de plus), ou rejoins un groupe de 8.` : "Rejoins un groupe Ouik qui sera complet à 8, ou crée-le et partage le lien.";
       return o.note || o.label;
     };
-    $("actionsCard").hidden = !actions.length && !grow.length && !ouik.pending;
+    $("actionsCard").hidden = !actions.length && !grow.length && !(ouik.pending && fitsOuikGroup);
     const growLis = grow.map((o) => {
       const li = el("li", "opt opt-grow" + (ouik.fresh.has(o.url) ? " fresh" : ""));
       const who = o.captain ? `le groupe de ${o.captain}` : "ce groupe";
@@ -391,7 +399,7 @@
       return li;
     }));
 
-    if (ouik.pending) $("actions").prepend(el("li", "skel", "Groupes Ouik en cours de lecture… un groupe existant peut apparaître ici."));
+    if (ouik.pending && fitsOuikGroup) $("actions").prepend(el("li", "skel", "Groupes Ouik en cours de lecture… un groupe existant peut apparaître ici."));
 
     // autres options disponibles tout de suite
     const others = ready.slice(1).filter((o) => !grow.includes(o));
@@ -417,12 +425,13 @@
       box.replaceChildren(el("div", "skel", "Groupes Ouik en cours de lecture…"));
     } else if (!links.length) {
       const e = el("div", "empty");
-      e.append(el("p", "", "Aucun groupe ouvert trouvé pour ces dates pour l'instant. Les groupes apparaissent souvent quelques jours avant : relance la recherche plus tard, ou lance le tien."));
+      e.append(el("p", "", "Aucun groupe ouvert trouvé pour ces dates pour l'instant. Les groupes apparaissent souvent quelques jours avant : relance la recherche plus tard" + (fitsOuikGroup ? ", ou lance le tien." : ".")));
       const row = el("div", "row");
       const a1 = el("a", "", "Créer mon groupe sur Ouik"); a1.href = "https://www.ouik-serrechevalier.ski/organize"; a1.target = "_blank"; a1.rel = "noopener";
       const a2 = el("a", "", "Voir Ouikalendar"); a2.href = "https://www.ouikalendar.fr/"; a2.target = "_blank"; a2.rel = "noopener";
       const a3 = el("a", "", "Groupe Facebook"); a3.href = "https://www.facebook.com/groups/484792575772143/"; a3.target = "_blank"; a3.rel = "noopener";
-      row.append(a1, a2, a3);
+      if (fitsOuikGroup) row.append(a1);
+      row.append(a2, a3);
       e.append(row);
       box.replaceChildren(e);
     } else {
