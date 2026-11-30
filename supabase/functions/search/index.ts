@@ -441,11 +441,29 @@ async function fbRefresh(limit = 6) {
   return { posts: rows.length, links: rows.reduce((n, x) => n + x.ouik_links.length, 0) };
 }
 
-async function facebook(date: string, days: number): Promise<{ items: Item[]; consulted: Consulted }> {
+// créneaux pg_cron (en UTC, voir supabase/schema.sql) : jeu.-sam. et autres jours ; 7h/8h/13h/18h Paris = toujours faits
+const FB_SLOTS_UTC: { dows: number[]; hours: number[] }[] = [
+  { dows: [4, 5, 6], hours: [6, 12, 16, 17, 18, 19, 20, 21] },
+  { dows: [0, 1, 2, 3], hours: [7, 17] },
+];
+function fbNextSlot(from = new Date()) {
+  for (let h = 0; h < 8 * 24; h++) {
+    const t = new Date(Date.UTC(from.getUTCFullYear(), from.getUTCMonth(), from.getUTCDate(), from.getUTCHours() + h, 5));
+    if (t <= from) continue;
+    if (FB_SLOTS_UTC.some((s) => s.dows.includes(t.getUTCDay()) && s.hours.includes(t.getUTCHours()))) {
+      const hourParis = +t.toLocaleString("sv-SE", { timeZone: "Europe/Paris" }).slice(11, 13);
+      return { at: t.toISOString(), always: [7, 8, 13, 18].includes(hourParis) };
+    }
+  }
+  return null;
+}
+
+async function facebook(date: string, days: number): Promise<{ items: Item[]; consulted: Consulted; state: any }> {
   const since = new Date(Date.now() - 45 * 864e5).toISOString();
-  const [{ data }, last] = await Promise.all([
+  const [{ data }, last, skipped] = await Promise.all([
     db.from("fb_posts").select("*").gte("posted_at", since).order("posted_at", { ascending: false }).limit(200),
     config("fb_last"),
+    config("fb_skipped"),
   ]);
   const items: Item[] = [];
   for (const p of data ?? []) {
@@ -458,10 +476,17 @@ async function facebook(date: string, days: number): Promise<{ items: Item[]; co
   let info: any = null;
   try { info = last ? JSON.parse(last.value) : null; } catch { /* */ }
   const at = info?.at ? new Date(info.at).toLocaleString("fr-FR", { timeZone: "Europe/Paris", weekday: "short", hour: "2-digit", minute: "2-digit" }) : null;
+  const found = items.filter((i) => i.match === "exacte" || i.match === "proche");
   return {
     items,
+    // état affiché dans l'appli : dernière lecture, lecture sautée, prochaine lecture
+    state: {
+      lastAt: info?.at ?? null, posts: info?.posts ?? null, links: info?.links ?? null,
+      skippedAt: skipped && (!info?.at || skipped.value > info.at) ? skipped.value : null,
+      next: fbNextSlot(), forDate: found.length, forDateLinks: found.filter((i) => i.ouikLink).length,
+    },
     consulted: { group: "Groupes à rejoindre", name: "Groupe Facebook « Ouik Serre Chevalier » (public, lu sans compte)", url: FB_GROUP,
-      status: info ? "ok" : "pas encore lu", found: items.filter((i) => i.match === "exacte" || i.match === "proche").length,
+      status: info ? "ok" : "pas encore lu", found: found.length,
       detail: at ? `dernière lecture ${at} (jeu.-sam. : 7h, 13h, puis chaque heure de 17h à 22h ; autres jours : 8h et 18h)` : undefined },
   };
 }
@@ -767,7 +792,7 @@ Deno.serve(async (req) => {
       const okRes = val(okal, { status: "erreur", items: [] as Item[] });
       const skp = val(skipass, { items: [] as Item[], pages: [] as Consulted[] });
       const wb = val(web, { items: [] as Item[], pages: [] as Consulted[] });
-      const fbRes = val(fb, { items: [] as Item[], consulted: { group: "Groupes à rejoindre", name: "Groupe Facebook « Ouik Serre Chevalier »", url: FB_GROUP, status: "indisponible" } as Consulted });
+      const fbRes = val(fb, { items: [] as Item[], state: null, consulted: { group: "Groupes à rejoindre", name: "Groupe Facebook « Ouik Serre Chevalier »", url: FB_GROUP, status: "indisponible" } as Consulted });
       const { kept: all, removed } = await verifyGroups([...val(share, []), ...okRes.items, ...fbRes.items, ...skp.items, ...wb.items], date, days);
       const dedup = [...new Map(all.map((it) => [(it.ouikLink ?? it.page) + "|" + it.snippet.slice(0, 60), it])).values()]
         .filter(isGroupOffer)
@@ -830,6 +855,7 @@ Deno.serve(async (req) => {
         consulted,
         prices: val(prices, null),
         links: dedup.slice(0, 40),
+        facebook: fbRes.state,
         sources: {
           ouik: prices.status === "fulfilled" && prices.value.ok ? "ok" : "indisponible",
           skipass: skipass.status === "fulfilled" ? "ok" : "indisponible",
