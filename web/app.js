@@ -585,7 +585,8 @@
       const opts = [{ kind: "public", total: sum((x) => x.public) }];
       const hol = sum((x) => x.holiski);
       if (hol != null) opts.push({ kind: "holiski", total: +(hol + (state.holiskiPass ? 0 : 29)).toFixed(2) });
-      if (state.skiers >= 4) { const o = sum((x) => x.ouik[Math.min(8, state.skiers)]); if (o != null) opts.push({ kind: "ouik", total: o }); }
+      // ton propre groupe Ouik (pass de 1 à 5 jours seulement)
+      if (state.skiers >= 4 && state.days <= 5) { const o = sum((x) => x.ouik[Math.min(8, state.skiers)]); if (o != null) opts.push({ kind: "ouik", total: o }); }
       const groups = (m.groups || []).filter((g) => g.start === d && g.days === state.days && g.places >= state.skiers);
       for (const g of groups) {
         const n = Math.min(8, g.members + state.skiers);
