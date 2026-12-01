@@ -417,17 +417,30 @@ async function shared(date: string, days: number, device: string | null): Promis
 // Lu sans compte Facebook (comme un visiteur) par l'outil Apify « facebook-groups-scraper » : jeudi, vendredi, samedi
 // à 7h, 13h, 17h, 18h, 19h, 20h, 21h, 22h, les autres jours à 12h et 17h (hors créneaux repères : sautés sans activité) (pg_cron → fb_refresh_call() → POST /search/fb-refresh). Les publications sont gardées dans la table fb_posts.
 const FB_GROUP = "https://www.facebook.com/groups/484792575772143/";
+// lecture à la demande (pendant une recherche) : au plus une toutes les 20 min, jamais deux en même temps
+async function fbRefreshIfStale(): Promise<{ ran: boolean; result?: any }> {
+  const [last, running] = await Promise.all([config("fb_last"), config("fb_running")]);
+  let at = 0;
+  try { at = Date.parse(JSON.parse(last?.value ?? "{}").at ?? "") || 0; } catch { /* */ }
+  if (Date.now() - at < 20 * 60e3) return { ran: false };
+  if (running && Date.now() - Date.parse(running.value) < 3 * 60e3) return { ran: false };
+  await db.from("app_config").upsert({ key: "fb_running", value: new Date().toISOString(), updated_at: new Date().toISOString() });
+  try { return { ran: true, result: await fbRefresh() }; }
+  finally { await db.from("app_config").delete().eq("key", "fb_running"); }
+}
+
 async function fbRefresh(limit?: number) {
   const { data: t } = await db.from("app_config").select("value").eq("key", "apify_token").single();
   if (!t?.value) return { error: "clé Apify absente" };
   // On ne lit que les publications parues depuis la lecture précédente (+1 h de marge), 30 au plus :
   // aucune n'est ratée, et on ne paie que les nouvelles (≈ 0,007 $ par publication).
-  const last = await config("fb_last");
-  let since = 48;
-  try { const at = JSON.parse(last?.value ?? "{}").at; if (at) since = Math.ceil((Date.now() - Date.parse(at)) / 3600e3) + 1; } catch { /* */ }
-  since = Math.min(72, Math.max(2, since));
+  // repère : la publication la plus récente déjà lue (le filtre accepte une date-heure précise : rien n'est payé deux fois)
+  const { data: newest } = await db.from("fb_posts").select("posted_at").order("posted_at", { ascending: false }).limit(1);
+  const floor = Date.now() - 72 * 3600e3;
+  const sinceMs = Math.max(floor, newest?.[0]?.posted_at ? Date.parse(newest[0].posted_at) + 1000 : Date.now() - 48 * 3600e3);
+  const since = new Date(sinceMs).toISOString().replace(/\.\d{3}Z$/, "Z");
   const input: any = { startUrls: [{ url: FB_GROUP }], viewOption: "CHRONOLOGICAL" };
-  if (limit) input.resultsLimit = limit; else { input.resultsLimit = 30; input.onlyPostsNewerThan = `${since} hours`; }
+  if (limit) input.resultsLimit = limit; else { input.resultsLimit = 30; input.onlyPostsNewerThan = since; }
   const r = await fetch(
     `https://api.apify.com/v2/acts/apify~facebook-groups-scraper/run-sync-get-dataset-items?token=${t.value}&maxTotalChargeUsd=0.25&timeout=120`,
     { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) },
@@ -784,10 +797,22 @@ Deno.serve(async (req) => {
       const date = url.searchParams.get("date") ?? "";
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return json({ error: "date attendue au format AAAA-MM-JJ" }, 400);
       const days = Math.min(6, Math.max(1, +(url.searchParams.get("days") ?? 1)));
-      const ok = await ouikalendar(date, days);
+      // pendant la lecture Ouikalendar (lente), on relit aussi le groupe Facebook si la dernière lecture a plus de 20 min
+      const t0 = new Date().toISOString();
+      const [ok, fbRun] = await Promise.all([ouikalendar(date, days), fbRefreshIfStale().catch(() => ({ ran: false }))]);
       const { kept, removed } = await verifyGroups(ok.items, date, days);
       const links = kept.filter((it) => it.match !== "autre");
-      return json({ status: ok.status + (removed ? ` · ${removed} groupe(s) annulé(s) sur Ouik écarté(s)` : ""), links, options: joinOptions(links, days), removed });
+      let fbLinks: Item[] = [], fbState = null;
+      if (fbRun.ran) {
+        const fbNow = await facebook(date, days);
+        fbState = fbNow.state;
+        const { data: fresh } = await db.from("fb_posts").select("url").gte("fetched_at", t0);
+        const freshUrls = new Set((fresh ?? []).map((r: any) => r.url));
+        const v = await verifyGroups(fbNow.items.filter((it) => freshUrls.has(it.page)), date, days);
+        fbLinks = v.kept.filter((it) => it.match !== "autre" && isGroupOffer(it));
+      }
+      return json({ status: ok.status + (removed ? ` · ${removed} groupe(s) annulé(s) sur Ouik écarté(s)` : ""), links, options: joinOptions(links, days), removed,
+        fbLinks, fbOptions: joinOptions(fbLinks, days), facebook: fbState });
     }
 
     if (req.method === "GET" && (path === "/" || path === "")) {

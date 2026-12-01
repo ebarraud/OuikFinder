@@ -161,8 +161,13 @@
       const v = await vm;
       if (id !== searchId) return;
       const n = (v.links || []).length;
-      j.links = [...(v.links || []), ...(j.links || [])];
-      j.options = [...(j.options || []), ...(v.options || [])].sort((a, b) => a.total - b.total);
+      // nouvelles publications Facebook lues pendant la recherche (sans doublon)
+      const known = new Set((j.links || []).map((l) => (l.ouikLink || l.page) + "|" + l.snippet.slice(0, 40)));
+      const fbNew = (v.fbLinks || []).filter((l) => !known.has((l.ouikLink || l.page) + "|" + l.snippet.slice(0, 40)));
+      const knownOpt = new Set((j.options || []).map((o) => o.url));
+      j.links = [...(v.links || []), ...fbNew, ...(j.links || [])];
+      j.options = [...(j.options || []), ...(v.options || []), ...(v.fbOptions || []).filter((o) => !knownOpt.has(o.url))].sort((a, b) => a.total - b.total);
+      if (v.facebook) j.facebook = v.facebook;
       const c = (j.consulted || []).find((x) => /Ouikalendar/.test(x.name));
       if (c) { c.status = v.status || "erreur"; c.found = n; }
       ouik.pending = false; ouik.done = /^ok/.test(v.status || "");
