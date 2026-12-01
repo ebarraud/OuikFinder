@@ -417,13 +417,20 @@ async function shared(date: string, days: number, device: string | null): Promis
 // Lu sans compte Facebook (comme un visiteur) par l'outil Apify « facebook-groups-scraper » : jeudi, vendredi, samedi
 // à 7h, 13h, 17h, 18h, 19h, 20h, 21h, 22h, les autres jours à 12h et 17h (hors créneaux repères : sautés sans activité) (pg_cron → fb_refresh_call() → POST /search/fb-refresh). Les publications sont gardées dans la table fb_posts.
 const FB_GROUP = "https://www.facebook.com/groups/484792575772143/";
-async function fbRefresh(limit = 6) {
+async function fbRefresh(limit?: number) {
   const { data: t } = await db.from("app_config").select("value").eq("key", "apify_token").single();
   if (!t?.value) return { error: "clé Apify absente" };
+  // On ne lit que les publications parues depuis la lecture précédente (+1 h de marge), 30 au plus :
+  // aucune n'est ratée, et on ne paie que les nouvelles (≈ 0,007 $ par publication).
+  const last = await config("fb_last");
+  let since = 48;
+  try { const at = JSON.parse(last?.value ?? "{}").at; if (at) since = Math.ceil((Date.now() - Date.parse(at)) / 3600e3) + 1; } catch { /* */ }
+  since = Math.min(72, Math.max(2, since));
+  const input: any = { startUrls: [{ url: FB_GROUP }], viewOption: "CHRONOLOGICAL" };
+  if (limit) input.resultsLimit = limit; else { input.resultsLimit = 30; input.onlyPostsNewerThan = `${since} hours`; }
   const r = await fetch(
-    `https://api.apify.com/v2/acts/apify~facebook-groups-scraper/run-sync-get-dataset-items?token=${t.value}&maxTotalChargeUsd=0.1&timeout=120`,
-    { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ startUrls: [{ url: FB_GROUP }], resultsLimit: limit, viewOption: "CHRONOLOGICAL" }) },
+    `https://api.apify.com/v2/acts/apify~facebook-groups-scraper/run-sync-get-dataset-items?token=${t.value}&maxTotalChargeUsd=0.25&timeout=120`,
+    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) },
   );
   if (!r.ok) return { error: `Apify ${r.status}` };
   const posts: any[] = await r.json();
@@ -437,7 +444,7 @@ async function fbRefresh(limit = 6) {
   });
   if (rows.length) await db.from("fb_posts").upsert(rows, { onConflict: "id" });
   await db.from("fb_posts").delete().lt("posted_at", new Date(Date.now() - 60 * 864e5).toISOString());
-  await db.from("app_config").upsert({ key: "fb_last", value: JSON.stringify({ at: new Date().toISOString(), posts: rows.length, links: rows.reduce((n, x) => n + x.ouik_links.length, 0) }), updated_at: new Date().toISOString() });
+  await db.from("app_config").upsert({ key: "fb_last", value: JSON.stringify({ at: new Date().toISOString(), since: limit ? null : since, posts: rows.length, links: rows.reduce((n, x) => n + x.ouik_links.length, 0) }), updated_at: new Date().toISOString() });
   return { posts: rows.length, links: rows.reduce((n, x) => n + x.ouik_links.length, 0) };
 }
 
@@ -763,7 +770,7 @@ Deno.serve(async (req) => {
           }
         }
       }
-      return json(await fbRefresh(Math.min(30, Math.max(1, +(b.limit ?? 6)))));
+      return json(await fbRefresh(b.limit ? Math.min(30, Math.max(1, +b.limit)) : undefined));
     }
     if (req.method === "POST" && path === "/watch-report") {
       const b = await req.json();

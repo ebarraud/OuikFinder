@@ -261,7 +261,7 @@
       return today ? `à ${h}` : `${d.toLocaleDateString("fr-FR", { weekday: "long" })} à ${h}`;
     };
     const parts = [];
-    if (f.lastAt) parts.push(`<b>Groupe Facebook lu ${ago(f.lastAt)}</b> (${f.posts ?? "?"} dernières publications)`);
+    if (f.lastAt) parts.push(`<b>Groupe Facebook lu ${ago(f.lastAt)}</b> (${f.posts ?? 0} nouvelle${f.posts > 1 ? "s" : ""} publication${f.posts > 1 ? "s" : ""})`);
     else parts.push("<b>Groupe Facebook pas encore lu</b>");
     const n = (k, l) => `${k} message${k > 1 ? "s" : ""}${l ? ` (dont ${l} avec un lien Ouik)` : ""}`;
     parts.push(f.forDate ? `${n(f.forDate, f.forDateLinks)} pour ta date` : "aucun message pour ta date");
