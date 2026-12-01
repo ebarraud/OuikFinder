@@ -104,7 +104,7 @@ create or replace function public.fb_refresh_call() returns void language sql se
 $f$;
 revoke all on function public.fb_refresh_call() from public, anon, authenticated;
 -- select cron.schedule('serrecheap-facebook-weekend', '5 6,12,16,17,18,19,20,21 * * 4,5,6', 'select public.fb_refresh_call()');
--- select cron.schedule('serrecheap-facebook-semaine', '5 7,17 * * 0,1,2,3', 'select public.fb_refresh_call()');
+-- select cron.schedule('serrecheap-facebook-semaine', '5 11,16 * * 0,1,2,3', 'select public.fb_refresh_call()');
 
 -- Trace minimale des recherches (date cherchée + heure) : sert à sauter les lectures Facebook inutiles (30 jours)
 create table if not exists public.search_log (

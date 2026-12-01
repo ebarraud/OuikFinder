@@ -415,7 +415,7 @@ async function shared(date: string, days: number, device: string | null): Promis
 
 // ---------- 5. Groupe Facebook public « Ouik Serre Chevalier » ----------
 // Lu sans compte Facebook (comme un visiteur) par l'outil Apify « facebook-groups-scraper » : jeudi, vendredi, samedi
-// à 7h, 13h, 17h, 18h, 19h, 20h, 21h, 22h, les autres jours à 8h et 18h (créneaux hors 7h/8h/13h/18h sautés sans activité) (pg_cron → fb_refresh_call() → POST /search/fb-refresh). Les publications sont gardées dans la table fb_posts.
+// à 7h, 13h, 17h, 18h, 19h, 20h, 21h, 22h, les autres jours à 12h et 17h (hors créneaux repères : sautés sans activité) (pg_cron → fb_refresh_call() → POST /search/fb-refresh). Les publications sont gardées dans la table fb_posts.
 const FB_GROUP = "https://www.facebook.com/groups/484792575772143/";
 async function fbRefresh(limit = 6) {
   const { data: t } = await db.from("app_config").select("value").eq("key", "apify_token").single();
@@ -441,18 +441,22 @@ async function fbRefresh(limit = 6) {
   return { posts: rows.length, links: rows.reduce((n, x) => n + x.ouik_links.length, 0) };
 }
 
-// créneaux pg_cron (en UTC, voir supabase/schema.sql) : jeu.-sam. et autres jours ; 7h/8h/13h/18h Paris = toujours faits
+// créneaux pg_cron (en UTC, voir supabase/schema.sql). Créneaux « repères », toujours faits (heure de Paris) :
+// jeudi-samedi 7h, 13h, 18h ; dimanche-mercredi 12h et 17h. Les autres sont sautés sans recherche récente.
+const isAnchor = (paris: string) => {
+  const d = new Date(paris.slice(0, 10) + "T12:00:00Z").getUTCDay(), h = +paris.slice(11, 13);
+  return [4, 5, 6].includes(d) ? [7, 13, 18].includes(h) : [12, 17].includes(h);
+};
 const FB_SLOTS_UTC: { dows: number[]; hours: number[] }[] = [
   { dows: [4, 5, 6], hours: [6, 12, 16, 17, 18, 19, 20, 21] },
-  { dows: [0, 1, 2, 3], hours: [7, 17] },
+  { dows: [0, 1, 2, 3], hours: [11, 16] },
 ];
 function fbNextSlot(from = new Date()) {
   for (let h = 0; h < 8 * 24; h++) {
     const t = new Date(Date.UTC(from.getUTCFullYear(), from.getUTCMonth(), from.getUTCDate(), from.getUTCHours() + h, 5));
     if (t <= from) continue;
     if (FB_SLOTS_UTC.some((s) => s.dows.includes(t.getUTCDay()) && s.hours.includes(t.getUTCHours()))) {
-      const hourParis = +t.toLocaleString("sv-SE", { timeZone: "Europe/Paris" }).slice(11, 13);
-      return { at: t.toISOString(), always: [7, 8, 13, 18].includes(hourParis) };
+      return { at: t.toISOString(), always: isAnchor(t.toLocaleString("sv-SE", { timeZone: "Europe/Paris" })) };
     }
   }
   return null;
@@ -492,7 +496,7 @@ async function facebook(date: string, days: number): Promise<{ items: Item[]; co
     },
     consulted: { group: "Groupes à rejoindre", name: "Groupe Facebook « Ouik Serre Chevalier » (public, lu sans compte)", url: FB_GROUP,
       status: info ? "ok" : "pas encore lu", found: found.length,
-      detail: at ? `dernière lecture ${at} (jeu.-sam. : 7h, 13h, puis chaque heure de 17h à 22h ; autres jours : 8h et 18h)` : undefined },
+      detail: at ? `dernière lecture ${at} (jeu.-sam. : 7h, 13h, puis chaque heure de 17h à 22h ; autres jours : 12h et 17h)` : undefined },
   };
 }
 
@@ -743,11 +747,10 @@ Deno.serve(async (req) => {
       const b = await req.json().catch(() => ({}));
       const sec = await config("cron_secret");
       if (!b.key || b.key !== sec?.value) return json({ error: "clé invalide" }, 403);
-      // Lectures adaptées à l'activité : les créneaux « repères » (7h, 8h, 13h, 18h, heure de Paris) ont toujours lieu ;
+      // Lectures adaptées à l'activité : les créneaux « repères » (voir isAnchor) ont toujours lieu ;
       // les autres sont sautés si personne n'a cherché depuis 3 h et qu'aucun groupe surveillé ne skie dans les 3 jours.
       if (!b.force) {
-        const hour = +new Date().toLocaleString("sv-SE", { timeZone: "Europe/Paris" }).slice(11, 13);
-        if (![7, 8, 13, 18].includes(hour)) {
+        if (!isAnchor(new Date().toLocaleString("sv-SE", { timeZone: "Europe/Paris" }))) {
           const since = new Date(Date.now() - 3 * 3600e3).toISOString();
           const soon = addDays(new Date().toISOString().slice(0, 10), 3);
           const [{ count: searches }, { count: watches }] = await Promise.all([
