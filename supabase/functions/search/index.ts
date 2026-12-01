@@ -808,6 +808,58 @@ Deno.serve(async (req) => {
       return json(await watchReport(String(b.date), Array.isArray(b.items) ? b.items : []));
     }
 
+    if (req.method === "GET" && path === "/month") {
+      // Calendrier du mois : prix par jour (public, Holiski, Ouik par taille de groupe) et groupes Ouik ouverts vérifiés.
+      // L'appli calcule elle-même le meilleur prix de chaque case selon les réglages (jours, skieurs, abonnement Holiski).
+      const m = url.searchParams.get("month") ?? "";
+      if (!/^\d{4}-\d{2}$/.test(m)) return json({ error: "mois attendu au format AAAA-MM" }, 400);
+      const monthStart = `${m}-01`;
+      const next = new Date(Date.UTC(+m.slice(0, 4), +m.slice(5, 7), 1)).toISOString().slice(0, 10);
+      const monthEnd = addDays(next, -1);
+      const tomorrow = addDays(new Date().toISOString().slice(0, 10), 1);
+      const from = monthStart < tomorrow ? tomorrow : monthStart;
+      const to = addDays(monthEnd, 6);
+      const device = deviceOf(req);
+      const sizes = [4, 5, 6, 7, 8];
+      const [cals, fbRes, sh, okal] = await Promise.all([
+        from > to ? Promise.resolve(sizes.map(() => [] as DayPrice[])) : Promise.all(sizes.map((n) => ouikCalendar(from, n).catch(() => [] as DayPrice[]))),
+        facebook(monthStart, 1).catch(() => ({ items: [] as Item[], state: null, consulted: null as any })),
+        shared(monthStart, 1, device).catch(() => [] as Item[]),
+        db.from("okal_groups").select("ouik_link").gte("seen_at", new Date(Date.now() - 7 * 864e5).toISOString()),
+      ]);
+      const daysOut: Record<string, any> = {};
+      for (let d = from; d <= to && d >= monthStart; d = addDays(d, 1)) {
+        const ouik: Record<number, number> = {};
+        let pub: number | null = null;
+        sizes.forEach((n, i) => { const x = cals[i].find((c) => c.date === d); if (x) { ouik[n] = x.price; pub = x.public; } });
+        daysOut[d] = { public: pub, holiski: holiskiDay(d), ouik };
+      }
+      // groupes : liens Ouik de Facebook, des groupes ajoutés (les tiens + publics) et de Ouikalendar
+      const cands = new Map<string, { sources: Set<string>; page: string | null; postedAt: string | null; mine: boolean }>();
+      const addCand = (link: string | null | undefined, source: string, page: string | null, postedAt: string | null, mine = false) => {
+        const l = cleanOuik(link); if (!l || !/\/group\/ord_/.test(l)) return;
+        const c = cands.get(l) ?? { sources: new Set<string>(), page: null, postedAt: null, mine: false };
+        c.sources.add(source);
+        if (page && (!c.postedAt || (postedAt ?? "") > c.postedAt)) { c.page = page; c.postedAt = postedAt; }
+        c.mine = c.mine || mine;
+        cands.set(l, c);
+      };
+      for (const it of fbRes.items) addCand(it.ouikLink, "Facebook", it.page, it.postedAt ?? null);
+      for (const it of sh) addCand(it.ouikLink, it.mine ? "Ajouté par toi" : "Partagé", null, it.postedAt ?? null, !!it.mine);
+      for (const r of okal.data ?? []) addCand(r.ouik_link, "Ouikalendar", "https://www.ouikalendar.fr/", null);
+      const links = [...cands.keys()].slice(0, 40);
+      const orders = await Promise.all(links.map((l) => ouikOrder(l)));
+      const groups = links.map((l, i) => ({ l, o: orders[i] }))
+        .filter(({ o }) => o && !o.cancelled && o.start && o.start >= monthStart && o.start <= monthEnd)
+        .map(({ l, o }) => {
+          const c = cands.get(l)!;
+          return { link: l, start: o!.start, days: o!.days ?? 1, members: o!.members ?? 0, places: Math.max(0, 8 - (o!.members ?? 0)),
+            price: o!.price ?? null, due: o!.due ?? null, captain: o!.captain ?? null, sources: [...c.sources], page: c.page, mine: c.mine };
+        })
+        .sort((a, b) => a.start!.localeCompare(b.start!) || (a.price ?? 99) - (b.price ?? 99));
+      return json({ month: m, monthStart, monthEnd, from, days: daysOut, groups, facebook: fbRes.state, generatedAt: new Date().toISOString() });
+    }
+
     if (req.method === "GET" && path === "/vm") {
       // Ouikalendar seul (lent) : l'appli l'affiche dès qu'il arrive, sans bloquer le reste
       const date = url.searchParams.get("date") ?? "";
@@ -818,6 +870,8 @@ Deno.serve(async (req) => {
       const [ok, fbRun] = await Promise.all([ouikalendar(date, days), fbRefreshIfStale().catch(() => ({ ran: false }))]);
       const { kept, removed } = await verifyGroups(ok.items, date, days);
       const links = dedupGroups(kept.filter((it) => it.match !== "autre"));
+      const seenRows = kept.filter((it) => it.ouikLink && it.order).map((it) => ({ ouik_link: cleanOuik(it.ouikLink)!, ski_date: it.order!.start ?? null, seen_at: new Date().toISOString() }));
+      if (seenRows.length) await db.from("okal_groups").upsert(seenRows, { onConflict: "ouik_link" });
       let fbLinks: Item[] = [], fbState = null;
       if (fbRun.ran) {
         const fbNow = await facebook(date, days);
