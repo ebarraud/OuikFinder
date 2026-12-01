@@ -613,7 +613,8 @@ function joinOptions(items: Item[], days: number) {
     const key = cleanOuik(l.ouikLink)!;
     if (seen.has(key)) continue;
     const o = l.order;
-    const pr = o?.price || priceIn(l.snippet);
+    // sur Ouik, « price » est le prix par participant pour tout le pass (1 à 5 jours) ; ailleurs, un prix par jour
+    const pr = o?.price ? o.price / (o.days ?? 1) : priceIn(l.snippet);
     if (pr == null) continue;
     const places = o?.members != null ? String(Math.max(0, 8 - o.members)) : l.snippet.match(/(\d+)\s*places? disponibles?/i)?.[1];
     const captain = o?.captain ?? l.snippet.match(/Capitaine\s+(.+?)\s+Places/i)?.[1];

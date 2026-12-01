@@ -35,13 +35,18 @@ Fichiers dans `web/` (aucune compilation, JavaScript natif).
 
 | Fichier | Rôle |
 |---|---|
-| `index.html` | Structure : formulaire, chargement, carte vedette, « Pour payer encore moins », autres options, groupes à rejoindre, calendrier ±7 j, tailles de groupe, sites consultés, ajout de lien, groupes surveillés. |
+| `index.html` | Structure : en-tête (🔔 groupes surveillés), pastilles de réglages + panneau, calendrier du mois, fiche du jour en bas d'écran (chargement, carte vedette, « Pour payer encore moins », autres options, groupes à rejoindre, tailles de groupe, sources), bouton + (ajout d'un groupe). Le formulaire de recherche existe toujours mais est caché : le calendrier le pilote. |
 | `app.js` | Toute la logique (voir ci-dessous). Chargé avec `?v=N` pour forcer la mise à jour. |
 | `style.css` | Styles (thème clair/sombre automatique). Chargé avec `?v=N`. |
 | `config.js` | `api` (URL du relais), `anonKey` (clé publique Supabase, rôle anon), `vapidPublic` (clé publique des notifications). |
 | `sw.js` | Service worker : cache « réseau d'abord » (nom `serrecheap-vN`), réception des notifications (`push`) et ouverture du lien au clic (`notificationclick`). |
 | `share.html` | Cible du menu « Partager » d'Android (`share_target` du manifeste) et du raccourci iPhone : repère le lien Ouik et la date dans le message, puis affiche un petit formulaire (date, note, « montrer aux autres ») avant d'enregistrer. |
 | `manifest.webmanifest` | Nom « SerreCheap », icônes, `share_target`. |
+
+### Calendrier (`app.js`, objet `cal`)
+- `GET {api}/month?month=AAAA-MM` (une fois par mois affiché, puis en silence après chaque recherche) renvoie, pour chaque jour à partir de demain : prix public, prix Holiski du jour, prix Ouik par personne et par jour pour 4 à 8 personnes ; et la liste des **groupes Ouik ouverts du mois**, vérifiés sur Ouik (début, durée, inscrits, places, prix, date limite, capitaine, sources).
+- `cal.cell(jour)` calcule dans l'appli le meilleur prix disponible tout de suite pour les réglages : somme sur le séjour du prix public, de Holiski (+29 € sans abonnement), de ton groupe si skieurs ≥ 4, et de chaque groupe qui commence ce jour, a la même durée, a assez de places et atteint 4 personnes avec toi (prix Ouik à la taille obtenue). Changer un réglage recalcule les cases sans rappeler le serveur.
+- Toucher une case : `openDay()` ouvre la fiche (`#sheet`) et lance la recherche du jour (déroulé ci-dessous, inchangé).
 
 ### Déroulé d'une recherche (`app.js`)
 
@@ -78,6 +83,7 @@ Toutes les routes demandent les en-têtes `Authorization: Bearer <anonKey>` et `
 | Route | Entrée | Sortie |
 |---|---|---|
 | `GET /search` | `date=AAAA-MM-JJ`, `days` (1-6), `skiers` (1-20), `vm=0` (optionnel : ne pas attendre Ouikalendar) | `{query, options, consulted, prices, links, sources, generatedAt}` |
+| `GET /search/month` | `month=AAAA-MM` (+ en-tête `x-device`) | `{month, monthStart, monthEnd, from, days: {AAAA-MM-JJ: {public, holiski, ouik: {4..8}}}, groups: [{link, start, days, members, places, price, due, captain, sources, page, mine}], facebook, generatedAt}` |
 | `GET /search/vm` | `date`, `days` | `{status, links, options}` (Ouikalendar seul) |
 | `POST /search/share` | en-tête `x-device` ; `{url ou text, date, note?, public?, check?}` | `{ok, link, skiDate, public}` ; enregistre dans `shared_links` au nom de l'appareil (date obligatoire, sinon cherchée dans le texte). `check: true` = repère seulement le lien et la date sans rien enregistrer (page de partage). |
 | `POST /search/unshare` | en-tête `x-device` ; `{url}` | `{ok}` ; supprime un groupe ajouté par cet appareil |
@@ -169,6 +175,7 @@ Voir [`supabase/schema.sql`](../supabase/schema.sql) (script complet et comment�
 |---|---|
 | `app_config` | Réglages : `fb_key_sha256` (empreinte de la clé VM), `vm_seen`, `vapid_public`, `vapid_private`. |
 | `shared_links` | Groupes ajoutés à la main, rattachés à l'appareil (`owner`), privés sauf si `public`. Masqués après leur date. |
+| `okal_groups` | Groupes vus sur Ouikalendar lors des recherches (lien, date), repris 7 jours dans le calendrier du mois. |
 | `vm_jobs` | File des lectures Ouikalendar (supprimées au bout d'un jour ; une demande non prise en 2 min est ignorée). |
 | `watches` | Groupes surveillés. |
 
@@ -275,6 +282,7 @@ Journaux : `C:\OuikFinder\vm\service.log` (VM) ; Supabase → Edge Functions →
 | 29/11/2026 | lecteur v7-v9b | Lecture des vrais boutons de groupe, lien Ouik récupéré au clic, prix « €35,40 », seulement les jours demandés, seconde tentative, pas de cache si lecture incomplète, diagnostic dans le statut. |
 | 29/11/2026 | appli | Ouikalendar chargé à part (résultats en 3-5 s). |
 | 29/11/2026 | appli | Groupes Ouik plus visibles : prix provisoire/confirmé, barre de suivi fixe, emplacements en attente, mise en avant des groupes trouvés. |
+| 01/12/2026 | appli + relais | Nouvel écran : calendrier du mois (meilleur prix par jour, groupes ouverts, surveillés), réglages en pastilles, fiche du jour en bas d'écran, 🔔 et bouton +. Route `/search/month`, table `okal_groups`. Prix d'un groupe Ouik multi-jours corrigé (prix Ouik = total du pass). Lecture Facebook à la demande pendant les recherches et sans doublon de paiement. |
 | 30/11/2026 | relais | Groupe Facebook public lu sans compte via Apify (pg_cron, plus souvent du jeudi au samedi), publications dans la table `fb_posts`. |
 | 30/11/2026 | relais | Chaque groupe est vérifié sur l'API Ouik (`/api/orders/…`) : groupes annulés écartés, nombre réel d'inscrits, prix et date limite ; les groupes ajoutés à la main deviennent comparables et surveillables. |
 | 30/11/2026 | lecteur v11b | Surveillance réparée (`vm_watch_dates` : colonne « ski_date » ambiguë, la relecture n'avait jamais tourné), groupes affichés en double par le calendrier lus une seule fois, restes de la version v12 (supervision, collecte Facebook) supprimés à l'installation. |

@@ -11,21 +11,15 @@ Appli web installable (PWA) qui trouve **le forfait de ski le moins cher à Serr
 
 ## Ce que fait l'appli
 
-1. Tu choisis **la date**, **le nombre de jours** (1 à 6) et **le nombre de skieurs** (1 jour et 1 personne par défaut). Une case indique si tu as **déjà l'abonnement Holiski** de la saison.
-2. En 3 à 5 secondes, elle affiche :
-   - **Disponible tout de suite** : le moins cher de ce que tu peux acheter sans chercher d'autres skieurs (prix public, Holiski, groupe Ouik existant d'au moins 4 personnes une fois que tu l'as rejoint, ou ton propre groupe Ouik si vous êtes déjà 4).
-   - **Pour payer encore moins** : ce qu'il faut faire pour descendre plus bas :
-     - rejoindre un groupe existant et attendre qu'il grossisse (prix maintenant, prix s'il est complet à 8, seuil où il passe devant, jauge des places) ;
-     - créer un groupe Ouik et trouver des skieurs.
-   - **Autres options disponibles tout de suite**.
-   - **Groupes à rejoindre** trouvés (Ouikalendar, forums, web, groupes ajoutés à la main).
-   - **Ouik autour de ta date** (±7 jours, touche un jour pour relancer), **Ouik selon la taille du groupe**, **Sites consultés** (tout ce qui a été interrogé, avec le résultat).
-3. **Ouikalendar** est lu ensuite par la VM du bureau (≈ 15 à 60 s) : un bandeau indique la lecture en cours, et les groupes s'ajoutent à l'écran dès qu'ils arrivent.
-4. **Surveiller** (bouton à côté d'un groupe à faire grossir) : l'appli t'envoie une notification
-   - quand le groupe passe sous la meilleure option disponible tout de suite ;
-   - quand il gagne des inscrits ;
-   - s'il disparaît de Ouikalendar ou n'a plus assez de places ;
-   - **la veille à partir de 18h** : « rejoins-le avant 22h59 » ou « pars sur Holiski / le prix public ».
+1. **Le calendrier du mois** s'ouvre directement : chaque case donne **le meilleur prix disponible tout de suite** ce jour-là (prix public, Holiski, groupe Ouik ouvert qu'on peut rejoindre, ou ton propre groupe si vous êtes 4 et plus), un point vert **● N** quand des groupes Ouik sont ouverts, un anneau orange si tu surveilles un groupe ce jour-là. Les jours les moins chers sont en vert.
+2. **Les réglages** tiennent en une ligne de pastilles : nombre de **jours** (1 à 6), de **skieurs**, et **abonnement Holiski** (sinon les 29 € sont comptés). Le calendrier se recalcule aussitôt.
+3. **Toucher un jour** ouvre sa **fiche en bas de l'écran** (on la tire vers le haut pour l'agrandir, on glisse à gauche/droite ou on utilise ‹ › pour le jour voisin) :
+   - **Disponible tout de suite** : le moins cher, « provisoire » tant que les groupes Ouik sont en lecture, puis « confirmé » ;
+   - **Pour payer encore moins** : groupes à faire grossir (prix maintenant, prix complet, seuil, jauge, Rejoindre / Surveiller) et groupe à créer ;
+   - **Groupes à rejoindre** de ce jour (les autres dates sont repliées), avec l'état de la lecture Facebook ;
+   - repliés : Ouik selon la taille du groupe, sources consultées.
+4. La **🔔** de l'en-tête liste les groupes surveillés ; le bouton **+** ajoute un groupe reçu par message.
+5. À l'ouverture, l'appli se place sur le **prochain samedi** (ou la dernière date consultée).
 
 ### Règles de calcul (à connaître pour lire les résultats)
 

@@ -12,17 +12,18 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="SerreCheap">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <link rel="stylesheet" href="style.css?v=15">
+  <link rel="stylesheet" href="style.css?v=16">
 </head>
 <body>
   <header class="top">
     <img src="icons/icon-192.png?v=2" alt="" width="34" height="34">
-    <div>
+    <div class="top-title">
       <h1>SerreCheap</h1>
       <p>Ton forfait Serre Che au meilleur prix</p>
     </div>
+    <button type="button" class="top-btn" id="bellBtn" aria-label="Groupes surveillés">🔔<span class="top-count" id="bellCount" hidden>0</span></button>
   </header>
-  <!-- barre de suivi de la lecture des groupes Ouik (reste visible en faisant défiler) -->
+  <!-- barre de suivi de la lecture des groupes Ouik -->
   <div class="ouikbar" id="ouikBar" role="status" aria-live="polite" hidden>
     <span class="spin" aria-hidden="true"></span><span class="ouikbar-text" id="ouikText"></span>
     <button type="button" class="ouikbar-go" id="ouikGo" hidden>Voir ↓</button>
@@ -30,59 +31,99 @@
   </div>
 
   <main>
-    <!-- ======= RECHERCHE ======= -->
-    <form id="search" class="card search" autocomplete="off" novalidate>
+    <!-- ======= RÉGLAGES (une ligne de pastilles) ======= -->
+    <div class="setbar" role="group" aria-label="Réglages">
+      <button type="button" class="setchip" id="chipDays">1 jour</button>
+      <button type="button" class="setchip" id="chipSkiers">1 skieur</button>
+      <button type="button" class="setchip" id="chipPass">Holiski : non</button>
+    </div>
+    <section class="card settings" id="settingsPanel" hidden>
       <fieldset>
-        <legend>Quel jour ?</legend>
-        <div class="chips" id="quickDates" role="group" aria-label="Dates rapides"></div>
-        <input type="date" id="date" required min="2026-12-05" max="2027-04-18" aria-label="Date de la sortie">
-        <p class="hint" id="deadline"></p>
+        <legend>Combien de jours ?</legend>
+        <div class="segmented" id="days" role="radiogroup" aria-label="Nombre de jours">
+          <button type="button" role="radio" data-v="1" aria-checked="true">1</button>
+          <button type="button" role="radio" data-v="2" aria-checked="false">2</button>
+          <button type="button" role="radio" data-v="3" aria-checked="false">3</button>
+          <button type="button" role="radio" data-v="4" aria-checked="false">4</button>
+          <button type="button" role="radio" data-v="5" aria-checked="false">5</button>
+          <button type="button" role="radio" data-v="6" aria-checked="false">6</button>
+        </div>
       </fieldset>
-
-      <div class="two">
-        <fieldset>
-          <legend>Combien de jours ?</legend>
-          <div class="segmented" id="days" role="radiogroup" aria-label="Nombre de jours">
-            <button type="button" role="radio" data-v="1" aria-checked="true">1</button>
-            <button type="button" role="radio" data-v="2" aria-checked="false">2</button>
-            <button type="button" role="radio" data-v="3" aria-checked="false">3</button>
-            <button type="button" role="radio" data-v="4" aria-checked="false">4</button>
-            <button type="button" role="radio" data-v="5" aria-checked="false">5</button>
-            <button type="button" role="radio" data-v="6" aria-checked="false">6</button>
-          </div>
-        </fieldset>
-        <fieldset>
-          <legend>Combien de skieurs ?</legend>
-          <div class="stepper">
-            <button type="button" data-step="-1" aria-label="Un skieur de moins">−</button>
-            <output id="skiersOut" aria-live="polite">1</output>
-            <button type="button" data-step="1" aria-label="Un skieur de plus">+</button>
-          </div>
-        </fieldset>
-      </div>
-
+      <fieldset>
+        <legend>Combien de skieurs ?</legend>
+        <div class="stepper">
+          <button type="button" data-step="-1" aria-label="Un skieur de moins">−</button>
+          <output id="skiersOut" aria-live="polite">1</output>
+          <button type="button" data-step="1" aria-label="Un skieur de plus">+</button>
+        </div>
+      </fieldset>
       <label class="check"><input type="checkbox" id="holiskiPass"> J'ai déjà l'abonnement Holiski cette saison</label>
+      <button type="button" class="cta" id="settingsOk">OK</button>
+    </section>
 
-      <button type="submit" class="cta" id="go">Trouver le meilleur prix</button>
+    <!-- recherche d'un jour : pilotée par le calendrier -->
+    <form id="search" hidden>
+      <input type="date" id="date" min="2026-12-05" max="2027-04-18">
+      <div id="quickDates"></div><p id="deadline"></p>
+      <button type="submit" id="go">Chercher</button>
     </form>
 
-    <!-- ======= GROUPES SURVEILLÉS ======= -->
+    <!-- ======= GROUPES SURVEILLÉS (ouvert par la cloche) ======= -->
     <section id="watchCard" class="card" hidden>
       <h2>Groupes surveillés</h2>
-      <p class="hint">Tu reçois une notification quand le groupe passe devant, et un rappel la veille au soir.</p>
+      <p class="hint" id="watchHint">Tu reçois une notification quand le groupe passe devant, et un rappel la veille au soir.</p>
       <ul class="opts" id="watchList"></ul>
     </section>
 
-    <!-- ======= CHARGEMENT ======= -->
-    <section id="loading" class="card loading" hidden aria-live="polite">
-      <div class="spinner" aria-hidden="true"></div>
-      <h2>Je compare les prix pour toi…</h2>
-      <ul class="checklist" id="checklist"></ul>
+    <!-- ======= CALENDRIER ======= -->
+    <section class="card cal-card" aria-label="Calendrier des prix">
+      <div class="cal-nav">
+        <button type="button" id="calPrev" aria-label="Mois précédent">‹</button>
+        <h2 id="calTitle">…</h2>
+        <button type="button" id="calNext" aria-label="Mois suivant">›</button>
+      </div>
+      <div class="cal-head"><span>L</span><span>M</span><span>M</span><span>J</span><span>V</span><span>S</span><span>D</span></div>
+      <div class="cal-grid" id="calGrid" role="grid"></div>
+      <div class="cal-legend"><span><i class="lg lo"></i>moins cher</span><span><i class="lg dot">●</i>groupes ouverts</span><span><i class="lg ring"></i>surveillé</span></div>
+      <p class="hint" id="calStatus">Chargement des prix du mois…</p>
     </section>
 
-    <div id="toast" class="toast" role="status" hidden></div>
+    <details class="card fold" id="addCard" hidden>
+      <summary><h2>Ajouter un groupe Ouik reçu par message</h2></summary>
+      <p class="hint">On t'a envoyé un lien de groupe Ouik (Facebook, WhatsApp, SMS…) ? SerreCheap ne peut pas le trouver tout seul : colle-le ici avec la date de ski. Il apparaîtra dans « Groupes à rejoindre » quand tu cherches cette date.</p>
+      <form id="addLink" class="add">
+        <label class="field">Lien du groupe
+          <input type="url" id="addUrl" placeholder="https://www.ouik-serrechevalier.ski/group/…" required></label>
+        <label class="field">Date de ski
+          <input type="date" id="addDate" min="2026-12-05" max="2027-04-18" required></label>
+        <label class="field">Note pour toi (facultatif)
+          <input type="text" id="addNote" maxlength="200" placeholder="ex. groupe de Julie, reste 3 places"></label>
+        <label class="check"><input type="checkbox" id="addPublic"> Le montrer aussi aux autres utilisateurs de SerreCheap</label>
+        <p class="hint">Sans cette case, le groupe reste privé : il n'apparaît que sur cet appareil. Il disparaît après la date. Sur Android, tu peux aussi faire « Partager » → SerreCheap depuis le message.</p>
+        <button type="submit">Ajouter le groupe</button>
+      </form>
+      <p class="hint" id="addMsg"></p>
+    </details>
+  </main>
 
-    <!-- ======= RÉSULTATS ======= -->
+  <footer>Prix lus en direct. SerreCheap n'est lié ni à Ouik, ni à Holiski, ni à Serre Chevalier.</footer>
+
+  <!-- ======= FICHE DU JOUR (monte du bas) ======= -->
+  <div class="sheet" id="sheet" hidden aria-label="Fiche du jour">
+    <button type="button" class="sheet-handle" id="sheetHandle" aria-label="Agrandir ou réduire la fiche"><i></i></button>
+    <div class="sheet-head">
+      <button type="button" class="sheet-nav" id="dayPrev" aria-label="Jour précédent">‹</button>
+      <div><h2 id="sheetTitle"></h2><p class="hint" id="sheetSub"></p></div>
+      <button type="button" class="sheet-nav" id="dayNext" aria-label="Jour suivant">›</button>
+      <button type="button" class="sheet-close" id="sheetClose" aria-label="Fermer">✕</button>
+    </div>
+    <div class="sheet-body" id="sheetBody">
+      <section id="loading" class="card loading" hidden aria-live="polite">
+        <div class="spinner" aria-hidden="true"></div>
+        <h2>Je compare les prix pour toi…</h2>
+        <ul class="checklist" id="checklist"></ul>
+      </section>
+      <div id="toast" class="toast" role="status" hidden></div>
     <section id="results" hidden>
       <article class="hero" id="hero">
         <p class="hero-status" id="heroStatus" hidden></p>
@@ -113,7 +154,7 @@
         <div id="links"></div>
       </article>
 
-      <article class="card" id="calendarCard">
+      <article class="card" id="calendarCard" hidden>
         <h2>Ouik autour de ta date</h2>
         <p class="hint" id="calHint">Touche un jour pour relancer la recherche à cette date.</p>
         <div class="bars" id="bars"></div>
@@ -126,42 +167,14 @@
       </details>
 
       <details class="card fold" id="sourcesCard">
-        <summary><h2>Sites consultés <span class="pill" id="srcCount">0</span></h2></summary>
+        <summary><h2>Sources consultées <span class="pill" id="srcCount">0</span></h2></summary>
         <p class="hint" id="srcSummary"></p>
         <div id="sources"></div>
       </details>
     </section>
-
-    <!-- ======= AJOUT DE LIEN ======= -->
-    <details class="card fold" id="addCard">
-      <summary><h2>Ajouter un groupe Ouik reçu par message</h2></summary>
-      <p class="hint">On t'a envoyé un lien de groupe Ouik (Facebook, WhatsApp, SMS…) ? SerreCheap ne peut pas le trouver tout seul : colle-le ici avec la date de ski. Il apparaîtra dans « Groupes à rejoindre » quand tu cherches cette date.</p>
-      <form id="addLink" class="add">
-        <label class="field">Lien du groupe
-          <input type="url" id="addUrl" placeholder="https://www.ouik-serrechevalier.ski/group/…" required></label>
-        <label class="field">Date de ski
-          <input type="date" id="addDate" min="2026-12-05" max="2027-04-18" required></label>
-        <label class="field">Note pour toi (facultatif)
-          <input type="text" id="addNote" maxlength="200" placeholder="ex. groupe de Julie, reste 3 places"></label>
-        <label class="check"><input type="checkbox" id="addPublic"> Le montrer aussi aux autres utilisateurs de SerreCheap</label>
-        <p class="hint">Sans cette case, le groupe reste privé : il n'apparaît que sur cet appareil. Il disparaît après la date. Sur Android, tu peux aussi faire « Partager » → SerreCheap depuis le message.</p>
-        <button type="submit">Ajouter le groupe</button>
-      </form>
-      <p class="hint" id="addMsg"></p>
-    </details>
-
-    <nav class="card quick" aria-label="Liens utiles">
-      <h2>Raccourcis</h2>
-      <a href="https://www.ouik-serrechevalier.ski/organize" target="_blank" rel="noopener">Ouik</a>
-      <a href="https://www.ouikalendar.fr/" target="_blank" rel="noopener">Ouikalendar</a>
-      <a href="https://www.holiskiserrechevalier.com/" target="_blank" rel="noopener">Holiski</a>
-      <a href="https://www.facebook.com/groups/484792575772143/" target="_blank" rel="noopener">Groupe Facebook Ouik</a>
-      <a href="https://www.skipass.com/forum-station/serre-chevalier/forum.html" target="_blank" rel="noopener">Forum Skipass</a>
-      <a href="https://www.serrechevalier-pass.com/" target="_blank" rel="noopener">E-shop officiel</a>
-    </nav>
-  </main>
-
-  <footer>Prix lus en direct au moment de ta recherche. SerreCheap n'est lié ni à Ouik, ni à Holiski, ni à Serre Chevalier.</footer>
+    </div>
+  </div>
+  <button type="button" class="fab" id="fab" aria-label="Ajouter un groupe Ouik reçu par message">+</button>
 
   <template id="linkTpl">
     <div class="link">
@@ -172,6 +185,6 @@
   </template>
 
   <script src="config.js"></script>
-  <script src="app.js?v=23"></script>
+  <script src="app.js?v=24"></script>
 </body>
 </html>
