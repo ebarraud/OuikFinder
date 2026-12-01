@@ -663,8 +663,14 @@
       $("calGrid").replaceChildren(...cells);
       if (data) {
         const at = new Date(data.generatedAt).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" }).replace(":", "h");
-        const ng = (data.groups || []).length;
-        $("calStatus").textContent = `Meilleur prix disponible tout de suite pour ${state.skiers} skieur${state.skiers > 1 ? "s" : ""}, ${state.days} jour${state.days > 1 ? "s" : ""}. ${ng} groupe${ng > 1 ? "s" : ""} Ouik ouvert${ng > 1 ? "s" : ""} ce mois (vérifiés à ${at}).`;
+        const all = data.groups || [];
+        const ok = all.filter((g) => g.days === state.days && g.places >= state.skiers).length;
+        const full = all.filter((g) => g.places === 0).length;
+        const other = all.filter((g) => g.places > 0 && g.days !== state.days).length;
+        const few = all.filter((g) => g.places > 0 && g.days === state.days && g.places < state.skiers).length;
+        const why = [full && `${full} complet${full > 1 ? "s" : ""}`, other && `${other} en pass d'une autre durée`, few && `${few} sans assez de places`].filter(Boolean).join(", ");
+        $("calStatus").textContent = `Prix pour ${state.skiers} skieur${state.skiers > 1 ? "s" : ""}, ${state.days} jour${state.days > 1 ? "s" : ""}. ` +
+          `${all.length} groupe${all.length > 1 ? "s" : ""} Ouik trouvé${all.length > 1 ? "s" : ""} ce mois, dont ${ok} que tu peux rejoindre (● dans les cases)` + (why ? ` ; les autres : ${why}` : "") + `. Vérifiés à ${at}.`;
       }
     },
   };
