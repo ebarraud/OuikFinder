@@ -80,6 +80,7 @@
     try { localStorage.setItem("serrecheap", JSON.stringify({ date: state.date, holiskiPass: state.holiskiPass })); } catch {}
   }
   let lastResult = null;
+  let cal = null; // calendrier du mois (défini plus bas)
 
   function toast(msg, kind = "warn") {
     const t = $("toast");
@@ -102,7 +103,7 @@
     stepTimer = setInterval(() => {
       if (i < STEPS.length - 1) ul.children[i++].classList.add("done");
     }, 1600);
-    $("loading").scrollIntoView({ behavior: "smooth", block: "center" });
+    $("sheetBody").scrollTop = 0;
   }
   function stopLoading() {
     clearInterval(stepTimer);
@@ -192,6 +193,7 @@
       toast(`La recherche n'a pas abouti (${err.message}). Vérifie ta connexion et réessaie.`);
     } finally {
       $("go").disabled = false;
+      if (id === searchId && cal) cal.refresh(true); // les groupes trouvés apparaissent dans le calendrier
     }
   }
   $("search").addEventListener("submit", (e) => { e.preventDefault(); search(); });
@@ -244,7 +246,11 @@
   }
   function renderWatched() {
     const l = watched().filter((w) => w.date >= todayIso());
-    $("watchCard").hidden = !l.length;
+    $("bellCount").textContent = l.length;
+    $("bellCount").hidden = !l.length;
+    $("watchHint").textContent = l.length ? "Tu reçois une notification quand le groupe passe devant, et un rappel la veille au soir."
+      : "Aucun groupe surveillé. Dans la fiche d'un jour, touche « Surveiller » sur un groupe à faire grossir.";
+    if (cal) cal.draw();
     $("watchList").replaceChildren(...l.map((w) => {
       const li = el("li", "opt");
       li.append(el("span", "opt-label", `${w.captain ? `Groupe de ${w.captain}` : "Groupe Ouik"} · ${fr(w.date)}`));
@@ -557,9 +563,206 @@
     if (ouikSrc && ouikSrc.status !== "ok") toast("Les prix Ouik n'ont pas répondu cette fois : le classement est incomplet. Relance la recherche dans un instant.");
 
     // on ne fait défiler qu'au premier affichage (pas quand les groupes Ouik arrivent)
-    if (ouik.pending) $("hero").scrollIntoView({ behavior: "smooth", block: "start" });
+    if (ouik.pending) $("sheetBody").scrollTop = 0;
     return best;
   }
+
+  // ======================================================================
+  // ---------- calendrier du mois + fiche du jour ----------
+  // ======================================================================
+  const monthOf = (iso) => iso.slice(0, 7);
+  cal = {
+    month: null, data: {}, loading: false,
+    // meilleur prix disponible tout de suite pour un jour, selon les réglages
+    cell(d) {
+      const m = this.data[monthOf(d)];
+      if (!m) return null;
+      const all = { ...(this.data[monthOf(addDays(d, 7))]?.days || {}), ...m.days };
+      const stay = Array.from({ length: state.days }, (_, i) => addDays(d, i));
+      const infos = stay.map((x) => all[x]);
+      if (infos.some((x) => !x || x.public == null)) return null;
+      const sum = (f) => { let t = 0; for (const x of infos) { const v = f(x); if (v == null) return null; t += v; } return +t.toFixed(2); };
+      const opts = [{ kind: "public", total: sum((x) => x.public) }];
+      const hol = sum((x) => x.holiski);
+      if (hol != null) opts.push({ kind: "holiski", total: +(hol + (state.holiskiPass ? 0 : 29)).toFixed(2) });
+      if (state.skiers >= 4) { const o = sum((x) => x.ouik[Math.min(8, state.skiers)]); if (o != null) opts.push({ kind: "ouik", total: o }); }
+      const groups = (m.groups || []).filter((g) => g.start === d && g.days === state.days && g.places >= state.skiers);
+      for (const g of groups) {
+        const n = Math.min(8, g.members + state.skiers);
+        if (n < 4) continue;
+        const t = sum((x) => x.ouik[n]);
+        opts.push({ kind: "join", total: t ?? g.price, g });
+      }
+      opts.sort((a, b) => a.total - b.total);
+      return { best: opts[0], groups: groups.length };
+    },
+    async load(month, quiet = false) {
+      if (!quiet) $("calStatus").textContent = "Chargement des prix du mois…";
+      try {
+        const r = await fetch(`${api}/month?month=${month}`, { headers });
+        const j = await r.json();
+        if (!r.ok) throw new Error(j.error || r.status);
+        this.data[month] = j;
+        const next = monthOf(addDays(j.monthEnd, 1));
+        if (!this.data[next] && state.days > 1) this.load(next, true); // séjours à cheval sur deux mois
+      } catch (e) {
+        if (!quiet) $("calStatus").textContent = `Prix du mois indisponibles (${e.message}).`;
+      }
+      if (month === this.month) this.draw();
+    },
+    refresh(quiet) { if (this.month) this.load(this.month, quiet); },
+    show(month) {
+      this.month = month;
+      this.draw();
+      if (!this.data[month]) this.load(month);
+    },
+    draw() {
+      const m = this.month;
+      if (!m) return;
+      const first = `${m}-01`;
+      $("calTitle").textContent = new Date(first + "T12:00:00").toLocaleDateString("fr-FR", { month: "long", year: "numeric" });
+      $("calPrev").disabled = m <= monthOf(SEASON_START);
+      $("calNext").disabled = m >= monthOf(SEASON_END);
+      const lead = (new Date(first + "T12:00:00").getDay() + 6) % 7;
+      const cells = [];
+      const watchedDates = new Set(watched().map((w) => w.date));
+      const data = this.data[m];
+      const vals = [];
+      const n = new Date(+m.slice(0, 4), +m.slice(5, 7), 0).getDate();
+      const info = {};
+      for (let i = 1; i <= n; i++) {
+        const d = `${m}-${String(i).padStart(2, "0")}`;
+        info[d] = data && d >= minDate && d <= SEASON_END ? this.cell(d) : null;
+        if (info[d]) vals.push(info[d].best.total);
+      }
+      const min = vals.length ? Math.min(...vals) : 0;
+      for (let i = 0; i < lead; i++) cells.push(el("span", "cday empty"));
+      for (let i = 1; i <= n; i++) {
+        const d = `${m}-${String(i).padStart(2, "0")}`;
+        const c = info[d];
+        const wd = new Date(d + "T12:00:00").getDay();
+        const b = el("button", "cday");
+        b.type = "button";
+        if (wd === 0 || wd === 6) b.classList.add("we");
+        if (d === state.date && !$("sheet").hidden) b.classList.add("sel");
+        if (watchedDates.has(d)) b.classList.add("ring");
+        b.append(el("b", "", String(i)));
+        if (c) {
+          if (c.best.total <= min * 1.08) b.classList.add("lo");
+          b.append(el("span", "cprice", `${c.best.total.toLocaleString("fr-FR", { maximumFractionDigits: c.best.total >= 100 ? 0 : 1 })} €`));
+          if (c.groups) b.append(el("span", "cdot", `● ${c.groups}`));
+          b.setAttribute("aria-label", `${longDate(d)} : ${euro(c.best.total)}${c.groups ? `, ${c.groups} groupe${c.groups > 1 ? "s" : ""} ouvert${c.groups > 1 ? "s" : ""}` : ""}`);
+          b.addEventListener("click", () => openDay(d));
+        } else {
+          b.disabled = true;
+          if (!data && d >= minDate && d <= SEASON_END) b.append(el("span", "cprice skel-t", "…"));
+        }
+        cells.push(b);
+      }
+      $("calGrid").replaceChildren(...cells);
+      if (data) {
+        const at = new Date(data.generatedAt).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" }).replace(":", "h");
+        const ng = (data.groups || []).length;
+        $("calStatus").textContent = `Meilleur prix disponible tout de suite pour ${state.skiers} skieur${state.skiers > 1 ? "s" : ""}, ${state.days} jour${state.days > 1 ? "s" : ""}. ${ng} groupe${ng > 1 ? "s" : ""} Ouik ouvert${ng > 1 ? "s" : ""} ce mois (vérifiés à ${at}).`;
+      }
+    },
+  };
+
+  // ---------- réglages en pastilles ----------
+  function paintChips() {
+    $("chipDays").textContent = `${state.days} jour${state.days > 1 ? "s" : ""}`;
+    $("chipSkiers").textContent = `${state.skiers} skieur${state.skiers > 1 ? "s" : ""}`;
+    $("chipPass").textContent = `Holiski : ${state.holiskiPass ? "abonné" : "non"}`;
+  }
+  ["chipDays", "chipSkiers", "chipPass"].forEach((id) => $(id).addEventListener("click", () => {
+    $("settingsPanel").hidden = !$("settingsPanel").hidden;
+    if (!$("settingsPanel").hidden) $("settingsPanel").scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }));
+  let settingsDirty = false;
+  const onSetting = () => { paintChips(); cal.draw(); settingsDirty = true; };
+  document.querySelectorAll("#days button, [data-step]").forEach((b) => b.addEventListener("click", onSetting));
+  $("holiskiPass").addEventListener("change", onSetting);
+  $("settingsOk").addEventListener("click", () => {
+    $("settingsPanel").hidden = true;
+    if (settingsDirty && !$("sheet").hidden) search(); // la fiche ouverte suit les nouveaux réglages
+    settingsDirty = false;
+  });
+
+  // ---------- fiche du jour ----------
+  const sheet = $("sheet");
+  function openDay(d) {
+    setDate(d);
+    $("settingsPanel").hidden = true;
+    sheet.hidden = false;
+    sheet.classList.remove("full");
+    document.body.classList.add("sheet-open");
+    $("sheetTitle").textContent = longDate(d).replace(/^./, (c) => c.toUpperCase());
+    $("sheetSub").textContent = `${state.days} jour${state.days > 1 ? "s" : ""} · ${state.skiers} skieur${state.skiers > 1 ? "s" : ""} · réservation Ouik avant le ${fr(addDays(d, -1), { weekday: "short", day: "numeric" })} 22h59`;
+    if (cal.month !== monthOf(d)) cal.show(monthOf(d)); else cal.draw();
+    search();
+  }
+  function closeDay() {
+    sheet.hidden = true;
+    document.body.classList.remove("sheet-open");
+    ouikBar("off");
+    cal.draw();
+  }
+  function stepDay(dir) {
+    let d = state.date;
+    for (let i = 0; i < 40; i++) {
+      d = addDays(d, dir);
+      if (d < minDate || d > SEASON_END) return;
+      if (cal.data[monthOf(d)] && !cal.cell(d)) continue;
+      return openDay(d);
+    }
+  }
+  $("sheetClose").addEventListener("click", closeDay);
+  $("sheetHandle").addEventListener("click", () => sheet.classList.toggle("full"));
+  $("dayPrev").addEventListener("click", () => stepDay(-1));
+  $("dayNext").addEventListener("click", () => stepDay(1));
+  // glisser : haut/bas sur la poignée = agrandir/réduire ; gauche/droite sur la fiche = jour voisin
+  let touch = null;
+  sheet.addEventListener("touchstart", (e) => { const t = e.touches[0]; touch = { x: t.clientX, y: t.clientY, onHandle: !!e.target.closest(".sheet-handle, .sheet-head") }; }, { passive: true });
+  sheet.addEventListener("touchend", (e) => {
+    if (!touch) return;
+    const t = e.changedTouches[0], dx = t.clientX - touch.x, dy = t.clientY - touch.y;
+    if (touch.onHandle && Math.abs(dy) > 40 && Math.abs(dy) > Math.abs(dx)) {
+      if (dy < 0) sheet.classList.add("full");
+      else if (sheet.classList.contains("full")) sheet.classList.remove("full");
+      else closeDay();
+    } else if (Math.abs(dx) > 70 && Math.abs(dx) > 2 * Math.abs(dy)) stepDay(dx < 0 ? 1 : -1);
+    touch = null;
+  }, { passive: true });
+
+  $("calPrev").addEventListener("click", () => cal.show(monthOf(addDays(`${cal.month}-01`, -1))));
+  $("calNext").addEventListener("click", () => cal.show(monthOf(addDays(`${cal.month}-28`, 7))));
+
+  // ---------- cloche : groupes surveillés ----------
+  $("bellBtn").addEventListener("click", () => {
+    const c = $("watchCard");
+    c.hidden = !c.hidden;
+    if (!c.hidden) { closeDay(); c.scrollIntoView({ behavior: "smooth", block: "start" }); }
+  });
+
+  // ---------- bouton + : ajouter un groupe reçu par message ----------
+  $("fab").addEventListener("click", () => {
+    const c = $("addCard");
+    closeDay();
+    c.hidden = false; c.open = true;
+    if (!$("addDate").value && state.date) $("addDate").value = state.date;
+    c.scrollIntoView({ behavior: "smooth", block: "start" });
+  });
+
+  // ---------- démarrage : mois en cours, fiche du prochain samedi ----------
+  paintChips();
+  (function start() {
+    let d = state.date && state.date >= minDate ? state.date : minDate;
+    if (!(saved.date && saved.date >= minDate)) {
+      while (new Date(d + "T12:00:00").getDay() !== 6 && d < SEASON_END) d = addDays(d, 1);
+    }
+    cal.show(monthOf(d));
+    openDay(d);
+  })();
 
   // ---------- ajout manuel d'un lien ----------
   $("addLink").addEventListener("submit", async (e) => {
@@ -582,7 +785,7 @@
 
   // ---------- retour d'un partage (share.html) ----------
   const qs = new URLSearchParams(location.search);
-  if (qs.get("partage") === "ok") toast("Groupe Ouik ajouté. Lance une recherche à sa date pour le voir.", "ok");
+  if (qs.get("partage") === "ok") toast("Groupe Ouik ajouté : il apparaît dans la fiche de sa date.", "ok");
   if (qs.get("partage") === "erreur") toast(`Partage non enregistré : ${qs.get("msg") || "aucun lien Ouik trouvé"}.`);
 
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
