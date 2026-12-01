@@ -520,6 +520,22 @@ async function facebook(date: string, days: number): Promise<{ items: Item[]; co
   };
 }
 
+// ---------- un même groupe Ouik n'apparaît qu'une fois ----------
+// (posté plusieurs fois sur Facebook, ou présent sur Facebook et Ouikalendar) : on garde le message le plus récent
+// et on cumule les sources.
+function dedupGroups(items: Item[]): Item[] {
+  const byKey = new Map<string, Item>();
+  for (const it of items) {
+    const key = it.ouikLink ? cleanOuik(it.ouikLink)! : (it.page ?? "") + "|" + it.snippet.slice(0, 60);
+    const prev = byKey.get(key);
+    if (!prev) { byKey.set(key, { ...it }); continue; }
+    const newer = (it.postedAt ?? "") > (prev.postedAt ?? "") ? it : prev;
+    const sources = [...new Set([...prev.source.split(" · "), ...it.source.split(" · ")])].join(" · ");
+    byKey.set(key, { ...newer, source: sources, order: prev.order ?? it.order, shared: prev.shared || it.shared, mine: prev.mine || it.mine });
+  }
+  return [...byKey.values()];
+}
+
 // ---------- vraie proposition de groupe ? ----------
 // On ne garde que : un lien de groupe Ouik, une fiche Ouikalendar, un lien partagé,
 // ou un message qui propose / cherche un groupe (places, rejoindre, on est 3…).
@@ -801,7 +817,7 @@ Deno.serve(async (req) => {
       const t0 = new Date().toISOString();
       const [ok, fbRun] = await Promise.all([ouikalendar(date, days), fbRefreshIfStale().catch(() => ({ ran: false }))]);
       const { kept, removed } = await verifyGroups(ok.items, date, days);
-      const links = kept.filter((it) => it.match !== "autre");
+      const links = dedupGroups(kept.filter((it) => it.match !== "autre"));
       let fbLinks: Item[] = [], fbState = null;
       if (fbRun.ran) {
         const fbNow = await facebook(date, days);
@@ -809,7 +825,7 @@ Deno.serve(async (req) => {
         const { data: fresh } = await db.from("fb_posts").select("url").gte("fetched_at", t0);
         const freshUrls = new Set((fresh ?? []).map((r: any) => r.url));
         const v = await verifyGroups(fbNow.items.filter((it) => freshUrls.has(it.page)), date, days);
-        fbLinks = v.kept.filter((it) => it.match !== "autre" && isGroupOffer(it));
+        fbLinks = dedupGroups(v.kept.filter((it) => it.match !== "autre" && isGroupOffer(it)));
       }
       return json({ status: ok.status + (removed ? ` · ${removed} groupe(s) annulé(s) sur Ouik écarté(s)` : ""), links, options: joinOptions(links, days), removed,
         fbLinks, fbOptions: joinOptions(fbLinks, days), facebook: fbState });
@@ -837,7 +853,7 @@ Deno.serve(async (req) => {
       const wb = val(web, { items: [] as Item[], pages: [] as Consulted[] });
       const fbRes = val(fb, { items: [] as Item[], state: null, consulted: { group: "Groupes à rejoindre", name: "Groupe Facebook « Ouik Serre Chevalier »", url: FB_GROUP, status: "indisponible" } as Consulted });
       const { kept: all, removed } = await verifyGroups([...val(share, []), ...okRes.items, ...fbRes.items, ...skp.items, ...wb.items], date, days);
-      const dedup = [...new Map(all.map((it) => [(it.ouikLink ?? it.page) + "|" + it.snippet.slice(0, 60), it])).values()]
+      const dedup = dedupGroups(all)
         .filter(isGroupOffer)
         .filter((it) => it.match !== "autre")
         .filter((it) => it.match !== "inconnue" || it.ouikLink || it.source === "Ouikalendar")

@@ -95,6 +95,9 @@ Toutes les routes demandent les en-têtes `Authorization: Bearer <anonKey>` et `
 - `links[]` : groupes à rejoindre `{source, page, ouikLink, snippet, dates, match}` ; `match` ∈ `exacte`, `proche` (≤ 3 jours), `même mois`, `inconnue`. Filtre `isGroupOffer` : on ne garde qu'un lien de groupe Ouik, une fiche Ouikalendar, un lien partagé, ou un message qui propose/cherche vraiment un groupe (mots « places », « rejoindre », « on est 3 », « je cherche »…). Les articles qui parlent seulement de Ouik sont écartés.
 - `consulted[]` : toutes les sources interrogées `{group, name, url, status, found?, detail?}`.
 
+### Un groupe = une ligne
+Un même groupe Ouik (même lien `ord_…`) peut être posté plusieurs fois sur Facebook ou figurer aussi sur Ouikalendar : `dedupGroups()` n'en garde qu'un (le message le plus récent) et cumule les sources (« Facebook · Ouikalendar »). L'appli applique la même règle quand elle ajoute les résultats arrivés après coup.
+
 ### Vérification des groupes sur Ouik
 Chaque groupe trouvé (Ouikalendar, ajouté à la main, forums) est vérifié sur l'API publique de Ouik, celle qu'utilise la page du groupe : `GET https://www.ouik-serrechevalier.ski/api/orders/{ord_…}`.
 - **404** → le groupe a été annulé par l'organisateur : il est retiré des résultats (même s'il reste affiché sur Ouikalendar).

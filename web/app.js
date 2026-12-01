@@ -90,7 +90,7 @@
   }
 
   // ---------- chargement ----------
-  const STEPS = ["Prix Ouik en direct", "Grille Holiski", "Prix public", "Forum Skipass", "Recherche web (Brave)"];
+  const STEPS = ["Prix Ouik en direct", "Grille Holiski", "Prix public", "Groupe Facebook « Ouik Serre Chevalier »", "Forum Skipass", "Recherche web (Brave)"];
   let stepTimer = null;
   function startLoading() {
     $("results").hidden = true;
@@ -162,11 +162,18 @@
       if (id !== searchId) return;
       const n = (v.links || []).length;
       // nouvelles publications Facebook lues pendant la recherche (sans doublon)
-      const known = new Set((j.links || []).map((l) => (l.ouikLink || l.page) + "|" + l.snippet.slice(0, 40)));
-      const fbNew = (v.fbLinks || []).filter((l) => !known.has((l.ouikLink || l.page) + "|" + l.snippet.slice(0, 40)));
+      // un même groupe Ouik (même lien) n'apparaît qu'une fois, d'où qu'il vienne
+      const key = (l) => l.ouikLink ? l.ouikLink.replace(/\?.*/, "") : (l.page || "") + "|" + l.snippet.slice(0, 40);
+      const known = new Set((j.links || []).map(key));
+      const fbNew = (v.fbLinks || []).filter((l) => !known.has(key(l)));
+      const okNew = (v.links || []).filter((l) => !known.has(key(l)));
+      for (const l of v.links || []) {
+        const same = (j.links || []).find((x) => key(x) === key(l));
+        if (same && !same.source.includes(l.source)) same.source += " · " + l.source;
+      }
       const knownOpt = new Set((j.options || []).map((o) => o.url));
-      j.links = [...(v.links || []), ...fbNew, ...(j.links || [])];
-      j.options = [...(j.options || []), ...(v.options || []), ...(v.fbOptions || []).filter((o) => !knownOpt.has(o.url))].sort((a, b) => a.total - b.total);
+      j.links = [...okNew, ...fbNew, ...(j.links || [])];
+      j.options = [...(j.options || []), ...[...(v.options || []), ...(v.fbOptions || [])].filter((o) => !knownOpt.has(o.url) && knownOpt.add(o.url))].sort((a, b) => a.total - b.total);
       if (v.facebook) j.facebook = v.facebook;
       const c = (j.consulted || []).find((x) => /Ouikalendar/.test(x.name));
       if (c) { c.status = v.status || "erreur"; c.found = n; }
