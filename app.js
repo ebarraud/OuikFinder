@@ -760,6 +760,21 @@
     c.scrollIntoView({ behavior: "smooth", block: "start" });
   });
 
+  // ---------- mode d'emploi : bouton ? ; affiché seul au premier lancement ----------
+  const HELP_KEY = "serrecheap-help-vu";
+  let firstVisit = false;
+  try { firstVisit = !localStorage.getItem(HELP_KEY); } catch {}
+  function showHelp(on) {
+    $("helpCard").hidden = !on;
+    if (on) { closeDay(); $("watchCard").hidden = true; window.scrollTo({ top: 0, behavior: "smooth" }); }
+  }
+  $("helpBtn").addEventListener("click", () => showHelp($("helpCard").hidden));
+  $("helpOk").addEventListener("click", () => {
+    try { localStorage.setItem(HELP_KEY, "1"); } catch {}
+    showHelp(false);
+    if (firstVisit) { firstVisit = false; openDay(state.date); }
+  });
+
   // ---------- démarrage : mois en cours, fiche du prochain samedi ----------
   paintChips();
   (function start() {
@@ -768,7 +783,8 @@
       while (new Date(d + "T12:00:00").getDay() !== 6 && d < SEASON_END) d = addDays(d, 1);
     }
     cal.show(monthOf(d));
-    openDay(d);
+    if (firstVisit) { setDate(d); showHelp(true); } // au premier lancement : le mode d'emploi d'abord
+    else openDay(d);
   })();
 
   // ---------- ajout manuel d'un lien ----------

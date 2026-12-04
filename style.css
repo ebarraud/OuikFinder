@@ -262,3 +262,9 @@ body.sheet-open main { padding-bottom: 62vh; }
   background: #0b3a5b; color: #fff; font-size: 1.8rem; line-height: 1; box-shadow: 0 4px 14px rgba(15,34,54,.3); cursor: pointer; }
 body.sheet-open .fab { display: none; }
 @media (prefers-color-scheme: dark) { .sheet { box-shadow: 0 -6px 24px rgba(0,0,0,.5); } .fab { background: #1f7fc4; } }
+
+.top-btn + .top-btn { margin-left: 6px; }
+#helpBtn { font-weight: 800; font-size: 1.1rem; }
+.help ol { margin: 10px 0 0; padding-left: 20px; display: grid; gap: 8px; font-size: .9rem; line-height: 1.4; }
+.help-dot { color: var(--good); font-weight: 700; white-space: nowrap; }
+.help .cta { margin-top: 12px; }
