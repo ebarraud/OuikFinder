@@ -20,6 +20,7 @@ Appli web installable (PWA) qui trouve **le forfait de ski le moins cher à Serr
    - repliés : Ouik selon la taille du groupe, sources consultées.
 4. La **🔔** de l'en-tête liste les groupes surveillés ; le bouton **+** ajoute un groupe reçu par message.
 5. À l'ouverture, l'appli se place sur le **prochain samedi** (ou la dernière date consultée).
+6. Le bouton **?** de l'en-tête ouvre le **mode d'emploi**, affiché tout seul au premier lancement.
 
 ### Règles de calcul (à connaître pour lire les résultats)
 

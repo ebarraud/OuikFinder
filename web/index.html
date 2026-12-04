@@ -12,7 +12,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="SerreCheap">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <link rel="stylesheet" href="style.css?v=16">
+  <link rel="stylesheet" href="style.css?v=17">
 </head>
 <body>
   <header class="top">
@@ -21,6 +21,7 @@
       <h1>SerreCheap</h1>
       <p>Ton forfait Serre Che au meilleur prix</p>
     </div>
+    <button type="button" class="top-btn" id="helpBtn" aria-label="Mode d'emploi">?</button>
     <button type="button" class="top-btn" id="bellBtn" aria-label="Groupes surveillés">🔔<span class="top-count" id="bellCount" hidden>0</span></button>
   </header>
   <!-- barre de suivi de la lecture des groupes Ouik -->
@@ -31,6 +32,20 @@
   </div>
 
   <main>
+    <!-- ======= MODE D'EMPLOI (bouton ? ; affiché seul au premier lancement) ======= -->
+    <section class="card help" id="helpCard" hidden>
+      <h2>Mode d'emploi</h2>
+      <ol>
+        <li><b>Réglages</b> (pastilles en haut) : nombre de jours, de skieurs, et si tu as déjà l'abonnement Holiski (sinon ses 29 € sont comptés).</li>
+        <li><b>Calendrier</b> : chaque case donne le moins cher que tu peux payer <i>tout de suite</i> ce jour-là (prix public, Holiski ou groupe Ouik ouvert). Vert = jour le moins cher. <span class="help-dot">● 2</span> = 2 groupes Ouik que tu peux rejoindre.</li>
+        <li><b>Touche un jour</b> : sa fiche s'ouvre en bas. En haut, le meilleur prix et le bouton pour acheter ou rejoindre. « Pour payer encore moins » : un groupe à faire grossir ou à créer. Glisse à gauche ou à droite pour changer de jour.</li>
+        <li><b>Surveiller</b> un groupe : notification quand il devient le meilleur plan, et rappel la veille au soir. Tes groupes surveillés sont dans la 🔔.</li>
+        <li><b>Bouton +</b> : ajoute un lien de groupe Ouik reçu par message (privé, sauf si tu coches « le montrer aux autres »).</li>
+      </ol>
+      <p class="hint">Les groupes sont lus en direct sur le groupe Facebook « Ouik Serre Chevalier », Ouikalendar et Ouik ; les groupes annulés ou complets sont écartés. Sur Ouik, tout le monde paie le prix final du groupe : plus on est, moins c'est cher. Commande au plus tard la veille avant 22h59.</p>
+      <button type="button" class="cta" id="helpOk">C'est parti</button>
+    </section>
+
     <!-- ======= RÉGLAGES (une ligne de pastilles) ======= -->
     <div class="setbar" role="group" aria-label="Réglages">
       <button type="button" class="setchip" id="chipDays">1 jour</button>
@@ -185,6 +200,6 @@
   </template>
 
   <script src="config.js"></script>
-  <script src="app.js?v=26"></script>
+  <script src="app.js?v=27"></script>
 </body>
 </html>
