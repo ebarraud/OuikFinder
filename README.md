@@ -13,7 +13,7 @@ Appli web installable (PWA) qui trouve **le forfait de ski le moins cher à Serr
 
 1. **Le calendrier du mois** s'ouvre directement : chaque case donne **le meilleur prix disponible tout de suite** ce jour-là (prix public, Holiski, groupe Ouik ouvert qu'on peut rejoindre, ou ton propre groupe si vous êtes 4 et plus), un point vert **● N** quand des groupes Ouik sont ouverts, un anneau orange si tu surveilles un groupe ce jour-là. Les jours les moins chers sont en vert.
 2. **Les réglages** tiennent en une ligne de pastilles : nombre de **jours** (1 à 6), de **skieurs**, et **abonnement Holiski** (sinon les 29 € sont comptés). Le calendrier se recalcule aussitôt.
-3. **Toucher un jour** ouvre sa **fiche en bas de l'écran** (on la tire vers le haut pour l'agrandir, on glisse à gauche/droite ou on utilise ‹ › pour le jour voisin) :
+3. **Toucher un jour** ouvre sa **fiche en bas de l'écran** (on la tire vers le haut pour l'agrandir ; pour un autre jour, on le touche dans le calendrier) :
    - **Disponible tout de suite** : le moins cher, « provisoire » tant que les groupes Ouik sont en lecture, puis « confirmé » ;
    - **Pour payer encore moins** : groupes à faire grossir (prix maintenant, prix complet, seuil, jauge, Rejoindre / Surveiller) et groupe à créer ;
    - **Groupes à rejoindre** de ce jour (les autres dates sont repliées), avec l'état de la lecture Facebook ;

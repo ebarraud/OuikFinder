@@ -12,7 +12,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="SerreCheap">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <link rel="stylesheet" href="style.css?v=18">
+  <link rel="stylesheet" href="style.css?v=19">
 </head>
 <body>
   <header class="top">
@@ -38,7 +38,7 @@
       <ol>
         <li><b>Réglages</b> (pastilles en haut) : nombre de jours, de skieurs, et si tu as déjà l'abonnement Holiski (sinon ses 29 € sont comptés).</li>
         <li><b>Calendrier</b> : chaque case donne le moins cher que tu peux payer <i>tout de suite</i> ce jour-là (prix public, Holiski ou groupe Ouik ouvert). Vert = jour le moins cher. <span class="help-dot">● 2</span> = 2 groupes Ouik que tu peux rejoindre.</li>
-        <li><b>Touche un jour</b> : sa fiche s'ouvre en bas. En haut, le meilleur prix et le bouton pour acheter ou rejoindre. « Pour payer encore moins » : un groupe à faire grossir ou à créer. Glisse à gauche ou à droite pour changer de jour.</li>
+        <li><b>Touche un jour</b> : sa fiche s'ouvre en bas. En haut, le meilleur prix et le bouton pour acheter ou rejoindre. « Pour payer encore moins » : un groupe à faire grossir ou à créer. Pour un autre jour, touche-le dans le calendrier.</li>
         <li><b>Surveiller</b> un groupe : notification quand il devient le meilleur plan, et rappel la veille au soir. Tes groupes surveillés sont dans la 🔔.</li>
         <li><b>Bouton +</b> : ajoute un lien de groupe Ouik reçu par message (privé, sauf si tu coches « le montrer aux autres »).</li>
       </ol>
@@ -127,9 +127,8 @@
   <div class="sheet" id="sheet" hidden aria-label="Fiche du jour">
     <button type="button" class="sheet-handle" id="sheetHandle" aria-label="Agrandir ou réduire la fiche"><i></i></button>
     <div class="sheet-head">
-      <button type="button" class="sheet-nav" id="dayPrev" aria-label="Jour précédent">‹</button>
+      <span aria-hidden="true"></span>
       <div><h2 id="sheetTitle"></h2><p class="hint" id="sheetSub"></p></div>
-      <button type="button" class="sheet-nav" id="dayNext" aria-label="Jour suivant">›</button>
       <button type="button" class="sheet-close" id="sheetClose" aria-label="Fermer">✕</button>
     </div>
     <div class="sheet-body" id="sheetBody">
@@ -200,6 +199,6 @@
   </template>
 
   <script src="config.js"></script>
-  <script src="app.js?v=28"></script>
+  <script src="app.js?v=29"></script>
 </body>
 </html>
