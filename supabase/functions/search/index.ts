@@ -352,17 +352,25 @@ async function config(key: string) {
   return data;
 }
 
-async function ouikalendar(date: string, days: number): Promise<{ status: string; items: Item[] }> {
+async function ouikalendar(date: string, days: number, device: string | null = null, signal?: AbortSignal): Promise<{ status: string; items: Item[] }> {
   // la VM du bureau vient chercher les demandes elle-même (pas de tunnel) : on dépose une demande et on attend
   const seen = await config("vm_seen");
   if (!seen) return { status: "non configuré", items: [] };
   if (Date.now() - Date.parse(seen.updated_at) > 120_000) return { status: "VM éteinte ou déconnectée", items: [] };
-  const { data: job, error } = await db.from("vm_jobs").insert({ ski_date: date, days }).select("id").single();
+  // une nouvelle recherche du même appareil annule sa demande précédente encore en attente :
+  // la VM ne perd plus de temps sur un jour que tu as déjà quitté
+  if (device) await db.from("vm_jobs").update({ status: "cancelled" }).eq("device", device).eq("status", "pending");
+  const { data: job, error } = await db.from("vm_jobs").insert({ ski_date: date, days, device }).select("id").single();
   if (error || !job) return { status: "erreur base", items: [] };
   const deadline = Date.now() + 120_000;
   while (Date.now() < deadline) {
     await new Promise((r) => setTimeout(r, 1500));
+    if (signal?.aborted) { // l'appli a fermé la connexion (autre jour, appli fermée)
+      await db.from("vm_jobs").update({ status: "cancelled" }).eq("id", job.id).eq("status", "pending");
+      return { status: "annulée", items: [] };
+    }
     const { data } = await db.from("vm_jobs").select("status, result").eq("id", job.id).single();
+    if (!data || data.status === "cancelled") return { status: "annulée (nouvelle recherche)", items: [] };
     if (data?.status === "done") {
       const j = data.result ?? {};
       const items: Item[] = (j.items ?? []).map((x: any) => {
@@ -868,7 +876,7 @@ Deno.serve(async (req) => {
       const days = Math.min(6, Math.max(1, +(url.searchParams.get("days") ?? 1)));
       // pendant la lecture Ouikalendar (lente), on relit aussi le groupe Facebook si la dernière lecture a plus de 20 min
       const t0 = new Date().toISOString();
-      const [ok, fbRun] = await Promise.all([ouikalendar(date, days), fbRefreshIfStale().catch(() => ({ ran: false }))]);
+      const [ok, fbRun] = await Promise.all([ouikalendar(date, days, deviceOf(req), req.signal), fbRefreshIfStale().catch(() => ({ ran: false }))]);
       const { kept, removed } = await verifyGroups(ok.items, date, days);
       const links = dedupGroups(kept.filter((it) => it.match !== "autre"));
       const seenRows = kept.filter((it) => it.ouikLink && it.order).map((it) => ({ ouik_link: cleanOuik(it.ouikLink)!, ski_date: it.order!.start ?? null, seen_at: new Date().toISOString() }));
@@ -898,7 +906,7 @@ Deno.serve(async (req) => {
         ouikPrices(date, Math.min(days, 5), skiers),
         skipassForum(date, days),
         braveSearch(date, days),
-        url.searchParams.get("vm") === "0" ? Promise.resolve({ status: "en cours (résultat séparé)", items: [] as Item[] }) : ouikalendar(date, days),
+        url.searchParams.get("vm") === "0" ? Promise.resolve({ status: "en cours (résultat séparé)", items: [] as Item[] }) : ouikalendar(date, days, deviceOf(req), req.signal),
         shared(date, days, deviceOf(req)),
         facebook(date, days),
       ]);

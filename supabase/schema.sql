@@ -53,8 +53,11 @@ create table if not exists public.vm_jobs (
   result     jsonb,
   created_at timestamptz not null default now(),
   taken_at   timestamptz,
-  done_at    timestamptz
+  done_at    timestamptz,
+  device     text            -- appareil qui a demandé (sa demande en attente est annulée par la suivante)
 );
+alter table public.vm_jobs add column if not exists device text;
+create index if not exists vm_jobs_device_pending on public.vm_jobs (device) where status = 'pending';
 alter table public.vm_jobs enable row level security;
 
 -- Groupes surveillés (notifications push) ---------------------------------------------------

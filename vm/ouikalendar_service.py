@@ -136,9 +136,16 @@ def read_month(year: int, month: int, wanted: set, stats: dict) -> list:
                     try:
                         dialog.wait_for(timeout=6000)
                     except Exception:
-                        stats["erreurs"].append(f"{d.day}/{d.month} : fiche non ouverte")
+                        # fiche pas ouverte : un seul nouvel essai sur CETTE fiche (on ne relit plus tout le mois)
                         page.keyboard.press("Escape")
-                        continue
+                        page.wait_for_timeout(600)
+                        try:
+                            buttons.nth(i).evaluate("b => b.click()")
+                            dialog.wait_for(timeout=8000)
+                        except Exception:
+                            stats["erreurs"].append(f"{d.day}/{d.month} : fiche non ouverte")
+                            page.keyboard.press("Escape")
+                            continue
                     page.wait_for_timeout(300)
                     text = dialog.inner_text()
                     g = {"text": re.sub(r"\s+", " ", text)[:600], "ouikLink": None, "date": d.isoformat()}
@@ -193,8 +200,9 @@ def search(day: date, days: int) -> tuple:
             j0, l0 = stats["jour"], stats["lus"]
             found = read_month(y, m, want, stats)
             complete = stats["lus"] - l0 >= stats["jour"] - j0
-            if not complete:
-                # des fiches n'ont pas pu être lues (site lent) : une seconde tentative
+            if stats["lus"] == l0 and stats["jour"] > j0:
+                # aucune fiche lue alors qu'il y en avait (site bloqué) : une seconde lecture complète.
+                # Une ou deux fiches ratées ne relancent plus tout : elles ont déjà eu leur nouvel essai.
                 stats["erreurs"].append("2e essai")
                 j0, l0 = stats["jour"], stats["lus"]
                 found = read_month(y, m, want, stats)
@@ -210,7 +218,7 @@ def search(day: date, days: int) -> tuple:
         for d in stay:
             for g in (_cache[d][1] if d in _cache else []):
                 items.append({**g, "permalink": SITE, "dates": [g["date"]]})
-    status = "ok (cache)" if cached else (f"ok v11 : {stats['vus']} groupe(s) dans le mois, {stats['jour']} sur tes jours, {stats['lus']} fiche(s) lue(s), {stats['liens']} lien(s)"
+    status = "ok (cache)" if cached else (f"ok v12 : {stats['vus']} groupe(s) dans le mois, {stats['jour']} sur tes jours, {stats['lus']} fiche(s) lue(s), {stats['liens']} lien(s)"
                                                    + (f" – problèmes : {'; '.join(stats['erreurs'][:3])}" if stats["erreurs"] else ""))
     return items, status
 
@@ -244,6 +252,7 @@ def watch_tick():
     dates = rpc("vm_watch_dates", {}) or []
     log(f"surveillance : {len(dates)} date(s) à relire")
     for w in dates:
+        process_jobs()  # une recherche faite depuis l'appli passe avant la surveillance
         busy(f"surveillance {w['ski_date']}")
         try:
             items, status = search(date.fromisoformat(w["ski_date"]), max(1, min(6, int(w["days"]))))
@@ -281,9 +290,28 @@ def heartbeat():
             os._exit(3)
 
 
+def process_jobs():
+    """Traite toutes les recherches en attente (demandées depuis l'appli), une par une."""
+    while True:
+        jobs = rpc("vm_take_job", {}) or []
+        if not jobs:
+            return
+        for job in jobs:
+            busy(f"demande {job['id']} ({job['ski_date']})", job["id"])
+            try:
+                items, status = search(date.fromisoformat(job["ski_date"]), max(1, min(6, int(job["days"]))))
+                log(f"recherche {job['ski_date']} : {len(items)} groupe(s) ({status})")
+                result = {"status": status, "items": items}
+            except Exception as e:  # noqa: BLE001
+                log("erreur de lecture :", e)
+                result = {"status": f"erreur : {e}", "items": []}
+            rpc("vm_finish_job", {"p_id": job["id"], "p_result": result})
+            busy()
+
+
 def main():
     threading.Thread(target=heartbeat, daemon=True).start()
-    log("lecteur Ouikalendar v11 démarré, vérification des demandes toutes les", POLL_SECONDS, "s")
+    log("lecteur Ouikalendar v12 démarré, vérification des demandes toutes les", POLL_SECONDS, "s")
     connected = False
     last_watch = 0.0
     while True:
@@ -296,21 +324,10 @@ def main():
                 except Exception as e:  # noqa: BLE001
                     log("surveillance : erreur", e)
                 busy()
-            jobs = rpc("vm_take_job", {}) or []
+            process_jobs()
             if not connected:
                 log("relais OK : connecté à Supabase")
                 connected = True
-            for job in jobs:
-                busy(f"demande {job['id']} ({job['ski_date']})", job["id"])
-                try:
-                    items, status = search(date.fromisoformat(job["ski_date"]), max(1, min(6, int(job["days"]))))
-                    log(f"recherche {job['ski_date']} : {len(items)} groupe(s) ({status})")
-                    result = {"status": status, "items": items}
-                except Exception as e:  # noqa: BLE001
-                    log("erreur de lecture :", e)
-                    result = {"status": f"erreur : {e}", "items": []}
-                rpc("vm_finish_job", {"p_id": job["id"], "p_result": result})
-                busy()
         except urllib.error.HTTPError as e:
             detail = e.read().decode("utf-8", "replace")[:200]
             log("relais : erreur", e.code, detail)
