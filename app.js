@@ -318,6 +318,8 @@
       if (o.kind === "join" && o.places != null) {
         // un groupe Ouik compte 8 places ; tu paies le prix final du groupe
         o.members = Math.max(0, 8 - o.places);
+        const pl = (n, w) => `${n} ${w}${n > 1 ? "s" : ""}`;
+        o.label = `Rejoindre le groupe Ouik${o.captain ? ` de ${o.captain}` : ""}\nDéjà ${pl(o.members, "inscrit")}, il reste ${pl(o.places, "place")}`;
         o.fits = o.places >= skiers;
         o.under4 = o.members + skiers < 4; // Ouik demande au moins 4 personnes
         const now = size(Math.min(8, Math.max(4, o.members + skiers)));
@@ -719,20 +721,9 @@
     ouikBar("off");
     cal.draw();
   }
-  function stepDay(dir) {
-    let d = state.date;
-    for (let i = 0; i < 40; i++) {
-      d = addDays(d, dir);
-      if (d < minDate || d > SEASON_END) return;
-      if (cal.data[monthOf(d)] && !cal.cell(d)) continue;
-      return openDay(d);
-    }
-  }
   $("sheetClose").addEventListener("click", closeDay);
   $("sheetHandle").addEventListener("click", () => sheet.classList.toggle("full"));
-  $("dayPrev").addEventListener("click", () => stepDay(-1));
-  $("dayNext").addEventListener("click", () => stepDay(1));
-  // glisser : haut/bas sur la poignée = agrandir/réduire ; gauche/droite sur la fiche = jour voisin
+  // glisser haut/bas sur la poignée = agrandir/réduire (plus de changement de jour au glissé : trop de changements involontaires)
   let touch = null;
   sheet.addEventListener("touchstart", (e) => { const t = e.touches[0]; touch = { x: t.clientX, y: t.clientY, onHandle: !!e.target.closest(".sheet-handle, .sheet-head") }; }, { passive: true });
   sheet.addEventListener("touchend", (e) => {
@@ -742,7 +733,7 @@
       if (dy < 0) sheet.classList.add("full");
       else if (sheet.classList.contains("full")) sheet.classList.remove("full");
       else closeDay();
-    } else if (Math.abs(dx) > 70 && Math.abs(dx) > 2 * Math.abs(dy)) stepDay(dx < 0 ? 1 : -1);
+    }
     touch = null;
   }, { passive: true });
 

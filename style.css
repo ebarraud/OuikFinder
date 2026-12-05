@@ -251,7 +251,7 @@ body.sheet-open main { padding-bottom: 62vh; }
 .sheet[hidden] { display: none !important; }
 .sheet-handle { border: 0; background: transparent; padding: 8px 0 2px; cursor: pointer; }
 .sheet-handle i { display: block; width: 42px; height: 5px; border-radius: 3px; background: var(--line); margin: 0 auto; }
-.sheet-head { display: grid; grid-template-columns: 40px 1fr 40px 40px; align-items: center; gap: 4px; padding: 2px 10px 8px; border-bottom: 1px solid var(--line); }
+.sheet-head { display: grid; grid-template-columns: 40px 1fr 40px; align-items: center; gap: 4px; padding: 2px 10px 8px; border-bottom: 1px solid var(--line); }
 .sheet-head h2 { font-size: 1.02rem; text-align: center; }
 .sheet-head .hint { margin-top: 2px; text-align: center; font-size: .74rem; }
 .sheet-nav, .sheet-close { border: 0; background: var(--card); color: var(--ink); width: 40px; height: 40px; border-radius: 12px; font-size: 1.2rem; cursor: pointer; }
@@ -277,3 +277,4 @@ main > *, .sheet-body > *, #results > * { min-width: 0; max-width: 100%; }
 .bars { grid-auto-columns: minmax(0, 1fr); }
 .hero p, .hero a, .snippet, .opt-label, .opt-note, .link, .link a, .actions a, .fbstate, .hint { overflow-wrap: anywhere; }
 .hero-status { display: flex; width: fit-content; max-width: 100%; }
+.hero-label, .opt-label { white-space: pre-line; }
