@@ -268,3 +268,12 @@ body.sheet-open .fab { display: none; }
 .help ol { margin: 10px 0 0; padding-left: 20px; display: grid; gap: 8px; font-size: .9rem; line-height: 1.4; }
 .help-dot { color: var(--good); font-weight: 700; white-space: nowrap; }
 .help .cta { margin-top: 12px; }
+
+/* v18 : rien ne dépasse à droite de l'écran (liens Facebook / Ouik très longs dans les groupes) */
+main, .sheet-body, .sheet-body #results { grid-template-columns: minmax(0, 1fr); }
+main > *, .sheet-body > *, #results > * { min-width: 0; max-width: 100%; }
+.sheet, .sheet-body { overflow-x: hidden; }
+.opt { grid-template-columns: minmax(0, 1fr) auto; }
+.bars { grid-auto-columns: minmax(0, 1fr); }
+.hero p, .hero a, .snippet, .opt-label, .opt-note, .link, .link a, .actions a, .fbstate, .hint { overflow-wrap: anywhere; }
+.hero-status { display: flex; width: fit-content; max-width: 100%; }
