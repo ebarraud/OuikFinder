@@ -304,6 +304,14 @@
     const k = days / Math.min(days, 5);
     const size = (n) => { const g = gs.find((x) => x.persons === n); return g?.total != null ? +(g.total * k).toFixed(2) : null; };
     const opts = (j.options || []).filter((o) => !(o.kind === "join" && o.verified === false)).map((o) => ({ ...o })); // pas de prix sans vérification sur Ouik
+    // groupes déjà vérifiés pour le calendrier : la fiche les reprend, pour ne jamais afficher plus cher que la case du jour
+    const clean = (u) => String(u || "").replace(/\?.*/, "");
+    for (const g of cal?.data[monthOf(date)]?.groups || []) {
+      if (g.start !== date || g.days !== days || opts.some((o) => clean(o.url) === clean(g.link))) continue;
+      opts.push({ kind: "join", url: g.link, captain: g.captain, places: g.places, verified: true, due: g.due,
+        total: +((g.price || 0)).toFixed(2), perDay: +((g.price || 0) / days).toFixed(2),
+        note: `Trouvé : ${(g.sources || []).join(", ") || "Ouik"}, vérifié sur Ouik. Le prix baisse encore si d'autres rejoignent le groupe.` });
+    }
     for (const o of opts) {
       if (o.kind === "holiski") {
         if (!state.holiskiPass) {
