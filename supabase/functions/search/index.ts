@@ -561,11 +561,26 @@ function isGroupOffer(it: Item) {
 // date, durée, date limite. 404 = groupe annulé par l'organisateur.
 type Order = { cancelled: boolean; members?: number; price?: number; start?: string; days?: number; due?: string; captain?: string | null };
 const orderCache = new Map<string, { at: number; o: Order | null }>();
+// au plus 6 lectures Ouik en même temps : 40 d'un coup finissaient en délai dépassé (groupes non vérifiés)
+let orderActive = 0;
+const orderQueue: (() => void)[] = [];
+async function orderSlot<T>(fn: () => Promise<T>): Promise<T> {
+  while (orderActive >= 6) await new Promise<void>((r) => orderQueue.push(r));
+  orderActive++;
+  try { return await fn(); } finally { orderActive--; orderQueue.shift()?.(); }
+}
 async function ouikOrder(link: string | null): Promise<Order | null> {
   const id = String(link ?? "").match(/group\/(ord_[A-Za-z0-9-]+)/)?.[1];
   if (!id) return null;
   const c = orderCache.get(id);
-  if (c && Date.now() - c.at < 120_000) return c.o;
+  // un état lu est gardé 2 min ; un échec seulement 15 s (sinon le groupe resterait non vérifié 2 min)
+  if (c && Date.now() - c.at < (c.o ? 120_000 : 15_000)) return c.o;
+  let o = await orderSlot(() => fetchOrder(id));
+  if (!o) { await new Promise((r) => setTimeout(r, 700)); o = await orderSlot(() => fetchOrder(id)); } // un nouvel essai
+  orderCache.set(id, { at: Date.now(), o });
+  return o;
+}
+async function fetchOrder(id: string): Promise<Order | null> {
   let o: Order | null = null;
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), 8000);
@@ -586,10 +601,11 @@ async function ouikOrder(link: string | null): Promise<Order | null> {
       };
     }
   } catch { /* Ouik ne répond pas : état inconnu */ } finally { clearTimeout(t); }
-  orderCache.set(id, { at: Date.now(), o });
   return o;
 }
 
+// ordre de vérification : un message sans date lisible (« groupe pour demain ») passe avant ceux d'une autre date du mois
+const VERIFY_RANK: Record<string, number> = { exacte: 0, "durée différente": 1, proche: 1, inconnue: 2, "même mois": 3, autre: 4 };
 /** Vérifie sur Ouik chaque groupe trouvé : écarte les groupes annulés ou expirés, ajoute l'état réel aux autres. */
 async function verifyGroups(items: Item[], date: string, days: number) {
   // les groupes annoncés pour la date cherchée, puis pour les jours proches, sont vérifiés en premier
@@ -598,10 +614,10 @@ async function verifyGroups(items: Item[], date: string, days: number) {
   for (const it of items) {
     const l = cleanOuik(it.ouikLink);
     if (!l || !/\/group\/ord_/.test(l)) continue;
-    const r = RANK[it.match] ?? 5;
+    const r = VERIFY_RANK[it.match] ?? 5;
     if (!rank.has(l) || r < rank.get(l)!) rank.set(l, r);
   }
-  const links = [...rank.keys()].sort((a, b) => rank.get(a)! - rank.get(b)!).slice(0, 40);
+  const links = [...rank.keys()].sort((a, b) => rank.get(a)! - rank.get(b)!).slice(0, 80);
   const orders = new Map(await Promise.all(links.map(async (l) => [l, await ouikOrder(l)] as const)));
   let removed = 0;
   const kept = items.filter((it) => {
@@ -866,7 +882,7 @@ Deno.serve(async (req) => {
       for (const it of fbRes.items) addCand(it.ouikLink, "Facebook", it.page, it.postedAt ?? null);
       for (const it of sh) addCand(it.ouikLink, it.mine ? "Ajouté par toi" : "Partagé", null, it.postedAt ?? null, !!it.mine);
       for (const r of okal.data ?? []) addCand(r.ouik_link, "Ouikalendar", "https://www.ouikalendar.fr/", null);
-      const links = [...cands.keys()].slice(0, 40);
+      const links = [...cands.keys()].slice(0, 80);
       const orders = await Promise.all(links.map((l) => ouikOrder(l)));
       const groups = links.map((l, i) => ({ l, o: orders[i] }))
         .filter(({ o }) => o && !o.cancelled && o.start && o.start >= monthStart && o.start <= monthEnd)
