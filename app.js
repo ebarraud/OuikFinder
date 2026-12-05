@@ -303,7 +303,7 @@
     const gs = j.prices?.groupSizes || [];
     const k = days / Math.min(days, 5);
     const size = (n) => { const g = gs.find((x) => x.persons === n); return g?.total != null ? +(g.total * k).toFixed(2) : null; };
-    const opts = (j.options || []).map((o) => ({ ...o }));
+    const opts = (j.options || []).filter((o) => !(o.kind === "join" && o.verified === false)).map((o) => ({ ...o })); // pas de prix sans vérification sur Ouik
     for (const o of opts) {
       if (o.kind === "holiski") {
         if (!state.holiskiPass) {
@@ -647,10 +647,8 @@
       for (let i = 1; i <= n; i++) {
         const d = `${m}-${String(i).padStart(2, "0")}`;
         const c = info[d];
-        const wd = new Date(d + "T12:00:00").getDay();
         const b = el("button", "cday");
         b.type = "button";
-        if (wd === 0 || wd === 6) b.classList.add("we");
         if (d === state.date && !$("sheet").hidden) b.classList.add("sel");
         if (watchedDates.has(d)) b.classList.add("ring");
         b.append(el("b", "", String(i)));
