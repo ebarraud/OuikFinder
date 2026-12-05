@@ -139,6 +139,7 @@
 
   // ---------- recherche ----------
   let searchId = 0;
+  let vmAbort = null;
   async function search() {
     if (!state.date) return;
     save();
@@ -149,8 +150,11 @@
     $("heroNew").hidden = true;
     const q = `date=${state.date}&days=${state.days}&skiers=${state.skiers}`;
     const id = ++searchId;
-    // Ouikalendar (lu par la VM) est lent : on le lance à part et on l'ajoute dès qu'il arrive
-    const vm = fetch(`${api}/vm?${q}`, { headers }).then((r) => r.json()).catch((e) => ({ status: `erreur : ${e.message}`, links: [], options: [] }));
+    // Ouikalendar (lu par la VM) est lent : on le lance à part et on l'ajoute dès qu'il arrive.
+    // La recherche précédente est abandonnée : le relais retire sa demande de la file de la VM.
+    vmAbort?.abort();
+    vmAbort = new AbortController();
+    const vm = fetch(`${api}/vm?${q}`, { headers, signal: vmAbort.signal }).then((r) => r.json()).catch((e) => ({ status: `erreur : ${e.message}`, links: [], options: [] }));
     try {
       const r = await fetch(`${api}?${q}&vm=0`, { headers });
       const j = await r.json();
@@ -709,6 +713,7 @@
     search();
   }
   function closeDay() {
+    searchId++; vmAbort?.abort(); // fiche fermée : plus besoin de la lecture Ouikalendar en cours
     sheet.hidden = true;
     document.body.classList.remove("sheet-open");
     ouikBar("off");
