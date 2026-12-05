@@ -228,7 +228,6 @@ details.more > summary { cursor: pointer; font-size: .85rem; color: var(--muted)
 .cday.empty { border: 0; background: transparent; cursor: default; }
 .cday:disabled { cursor: default; opacity: .45; }
 .cday b { font-size: .82rem; color: var(--ink); }
-.cday.we { background: var(--bg); }
 .cday .cprice { font-size: .74rem; font-weight: 600; color: var(--ink); }
 .cday .cdot { font-size: .68rem; color: var(--good); font-weight: 700; }
 .cday.lo { background: var(--good-bg); border-color: var(--good); }

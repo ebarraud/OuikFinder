@@ -592,7 +592,16 @@ async function ouikOrder(link: string | null): Promise<Order | null> {
 
 /** Vérifie sur Ouik chaque groupe trouvé : écarte les groupes annulés ou expirés, ajoute l'état réel aux autres. */
 async function verifyGroups(items: Item[], date: string, days: number) {
-  const links = [...new Set(items.map((it) => cleanOuik(it.ouikLink)).filter((l): l is string => !!l && /\/group\/ord_/.test(l)))].slice(0, 30);
+  // les groupes annoncés pour la date cherchée, puis pour les jours proches, sont vérifiés en premier
+  // (avant : les 30 premiers liens dans l'ordre des messages, et des groupes du jour passaient à la trappe)
+  const rank = new Map<string, number>();
+  for (const it of items) {
+    const l = cleanOuik(it.ouikLink);
+    if (!l || !/\/group\/ord_/.test(l)) continue;
+    const r = RANK[it.match] ?? 5;
+    if (!rank.has(l) || r < rank.get(l)!) rank.set(l, r);
+  }
+  const links = [...rank.keys()].sort((a, b) => rank.get(a)! - rank.get(b)!).slice(0, 40);
   const orders = new Map(await Promise.all(links.map(async (l) => [l, await ouikOrder(l)] as const)));
   let removed = 0;
   const kept = items.filter((it) => {
@@ -621,6 +630,7 @@ function joinOptions(items: Item[], days: number) {
     const key = cleanOuik(l.ouikLink)!;
     if (seen.has(key)) continue;
     const o = l.order;
+    if (!o) continue; // jamais de prix pour un groupe qui n'a pas pu être vérifié sur Ouik
     // sur Ouik, « price » est le prix par participant pour tout le pass (1 à 5 jours) ; ailleurs, un prix par jour
     const pr = o?.price ? o.price / (o.days ?? 1) : priceIn(l.snippet);
     if (pr == null) continue;
