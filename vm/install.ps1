@@ -26,7 +26,7 @@ $RepoZip  = "https://github.com/ebarraud/OuikFinder/archive/refs/heads/main.zip"
 $PyUrl    = "https://www.python.org/ftp/python/3.12.8/python-3.12.8-amd64.exe"
 $Here     = Split-Path -Parent $MyInvocation.MyCommand.Path
 $TaskName = "OuikFinder"
-$Version  = "v11b - 30/11/2026 09h15 - lecture sans doublons, surveillance reparee"
+$Version  = "v12 - 05/12/2026 13h50 - fiche ratee relue seule, recherches avant la surveillance"
 
 function Step($n, $msg) { Write-Host ""; Write-Host "[$n/8] $msg" -ForegroundColor Cyan }
 function Ok($msg)       { Write-Host "  OK  $msg" -ForegroundColor Green }
@@ -85,7 +85,9 @@ Expand-Archive $zip -DestinationPath $tmp -Force
 New-Item -ItemType Directory -Force -Path $Dest | Out-Null
 Copy-Item (Join-Path $tmp "OuikFinder-main\vm\*") $Dest -Recurse -Force
 Copy-Item $cfg (Join-Path $Dest "config.env") -Force
-Ok "copies dans $Dest"
+$lu = Select-String -Path (Join-Path $Dest "ouikalendar_service.py") -Pattern 'lecteur Ouikalendar (v\d+\w*)' | Select-Object -First 1
+$vlu = if ($lu) { $lu.Matches[0].Groups[1].Value } else { "?" }
+Ok "copies dans $Dest (lecteur $vlu)"
 
 # --- 3. dependances Python ---
 Step 3 "Dependances Python"
