@@ -836,4 +836,33 @@
   if (qs.get("partage") === "erreur") toast(`Partage non enregistré : ${qs.get("msg") || "aucun lien Ouik trouvé"}.`);
 
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+
+  // ---------- version ----------
+  // Une seule source pour la dernière version publiée : version.json (mis à jour par deploy-web.sh).
+  const VERSION = "33", VERSION_DATE = "2026-12-10";
+  const vDate = (d) => new Date(d + "T12:00:00Z").toLocaleDateString("fr-FR", { day: "numeric", month: "short", timeZone: "UTC" });
+  $("ver").textContent = `v${VERSION}`;
+  $("ver").title = `Version ${VERSION} du ${vDate(VERSION_DATE)}`;
+  $("appVersion").textContent = `Version ${VERSION} du ${vDate(VERSION_DATE)}`;
+  async function checkVersion() {
+    try {
+      const r = await fetch(`version.json?t=${Date.now()}`, { cache: "no-store" });
+      const v = await r.json();
+      if (!v.version || String(v.version) === VERSION) { $("updBar").hidden = true; return; }
+      $("updText").textContent = `Nouvelle version v${v.version} disponible (tu as la v${VERSION})`;
+      $("updBar").hidden = false;
+    } catch { /* hors ligne : on réessaiera */ }
+  }
+  $("updGo").addEventListener("click", async () => {
+    $("updGo").disabled = true;
+    $("updGo").textContent = "Mise à jour…";
+    try {
+      const reg = await navigator.serviceWorker?.getRegistration();
+      await reg?.update();
+      if (window.caches) await Promise.all((await caches.keys()).map((k) => caches.delete(k)));
+    } catch {}
+    location.reload();
+  });
+  checkVersion();
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") checkVersion(); });
 })();

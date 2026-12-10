@@ -1,6 +1,6 @@
 // Garde l'interface en cache ; les recherches passent toujours par le réseau.
-const CACHE = "serrecheap-v27";
-const SHELL = ["./", "index.html", "style.css?v=21", "app.js?v=32", "config.js", "share.html", "manifest.webmanifest",
+const CACHE = "serrecheap-v33";
+const SHELL = ["./", "index.html", "style.css?v=33", "app.js?v=33", "config.js", "share.html", "manifest.webmanifest",
   "icons/icon-192.png?v=2", "icons/icon-512.png?v=2"];
 
 self.addEventListener("install", (e) => {
@@ -13,9 +13,10 @@ self.addEventListener("activate", (e) => {
 self.addEventListener("fetch", (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== "GET" || url.origin !== location.origin) return;
+  if (url.pathname.endsWith("/version.json")) return; // toujours lu sur le serveur, jamais gardé
   // réseau d'abord pour avoir la dernière version, cache si hors ligne
   e.respondWith(
-    fetch(e.request).then((r) => {
+    fetch(url.href, { cache: "no-cache", credentials: "same-origin" }).then((r) => {
       const copy = r.clone();
       caches.open(CACHE).then((c) => c.put(e.request, copy));
       return r;

@@ -200,6 +200,11 @@ RLS activé partout sans politique : seul le relais (rôle service) lit et écri
 ## 8. Déployer une modification
 
 ### Appli (web/)
+**Le plus simple :** `./deploy-web.sh` (version suivante) ou `./deploy-web.sh N "message"`. Le script augmente le numéro de version partout (`VERSION` et `VERSION_DATE` dans `app.js`, `web/version.json`, `?v=N` dans `index.html` et `sw.js`, cache `serrecheap-vN`), commit et push sur `main`, puis publie `web/` sur `gh-pages`. Un push sur `main` seul ne publie **rien**.
+
+Le numéro s'affiche à côté du titre (« v33 ») et en bas du mode d'emploi. À chaque ouverture, l'appli lit `version.json` sur le serveur : si la version publiée est plus récente, un bandeau « Nouvelle version vN disponible · Mettre à jour » apparaît (vide le cache et recharge).
+
+À la main :
 1. Modifier `web/…`. Si `app.js` ou `style.css` changent, **augmenter** `?v=N` dans `index.html` et dans `sw.js` (liste `SHELL`), et le nom du cache `serrecheap-vN` dans `sw.js`.
 2. Commit sur `main`, puis copier le contenu de `web/` à la racine de la branche `gh-pages` :
    ```bash
