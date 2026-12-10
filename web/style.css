@@ -91,6 +91,7 @@ input[type="date"], input[type="url"] { width: 100%; border: 1px solid var(--lin
 .meta { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; font-size: .76rem; color: var(--muted); }
 .badge { padding: 2px 8px; border-radius: 99px; background: var(--bg); font-weight: 700; }
 .badge[data-m="exacte"] { background: var(--good-bg); color: var(--good); }
+.badge[data-m="complet"] { background: #f1f1f1; color: #777; }
 .badge[data-m="proche"] { background: #e6f1fb; color: #0b5a8f; }
 .snippet { margin: 6px 0 8px; font-size: .9rem; line-height: 1.4; }
 .actions { display: flex; gap: 8px; flex-wrap: wrap; }
