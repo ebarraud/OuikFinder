@@ -191,7 +191,7 @@
       j.options = [...(j.options || []), ...[...(v.options || []), ...(v.fbOptions || [])].filter((o) => !knownOpt.has(o.url) && knownOpt.add(o.url))].sort((a, b) => a.total - b.total);
       if (v.facebook) j.facebook = v.facebook;
       const c = (j.consulted || []).find((x) => /Ouikalendar/.test(x.name));
-      if (c) { c.status = v.status || "erreur"; c.found = n; }
+      if (c) { c.status = v.status || "erreur"; c.found = (v.links || []).length; }
       ouik.pending = false; ouik.done = /^ok/.test(v.status || "");
       // « N groupes trouvés » ne compte que les nouveaux groupes de ta date où il reste de la place pour toi
       const usable = [...okNew, ...fbNew].filter(joinable);
@@ -207,6 +207,7 @@
       ouikBar(!ouik.done ? "err" : n ? "found" : "none", n, v.status);
     } catch (err) {
       stopLoading();
+      if (ouik.pending && id === searchId) { ouik.pending = false; ouikBar("err", 0, "erreur d'affichage"); } // le compteur ne tourne plus dans le vide
       toast(`La recherche n'a pas abouti (${err.message}). Vérifie ta connexion et réessaie.`);
     } finally {
       $("go").disabled = false;
@@ -839,7 +840,7 @@
 
   // ---------- version ----------
   // Une seule source pour la dernière version publiée : version.json (mis à jour par deploy-web.sh).
-  const VERSION = "33", VERSION_DATE = "2026-12-10";
+  const VERSION = "34", VERSION_DATE = "2026-12-10";
   const vDate = (d) => new Date(d + "T12:00:00Z").toLocaleDateString("fr-FR", { day: "numeric", month: "short", timeZone: "UTC" });
   $("ver").textContent = `v${VERSION}`;
   $("ver").title = `Version ${VERSION} du ${vDate(VERSION_DATE)}`;
