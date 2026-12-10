@@ -110,6 +110,17 @@
     $("loading").hidden = true;
   }
 
+  // places restantes d'un groupe (état réel Ouik, sinon fiche Ouikalendar) ; null si inconnu
+  function placesLeft(l) {
+    if (l.order && l.order.members != null) return Math.max(0, 8 - l.order.members);
+    const nb = String(l.snippet || "").match(/(\d+)\s*places? disponibles?/i)?.[1];
+    return nb != null ? +nb : null;
+  }
+  // groupe complet pour toi : moins de places libres que de skieurs
+  const isFull = (l) => { const p = placesLeft(l); return p != null && p < state.skiers; };
+  // groupe utilisable : ta date, et assez de places pour toi
+  const joinable = (l) => l.match === "exacte" && !isFull(l);
+
   // ---------- suivi de la lecture des groupes Ouik ----------
   const ouik = { pending: false, done: false, start: 0, fresh: new Set(), timer: null };
   const secs = () => Math.round((Date.now() - ouik.start) / 1000);
@@ -165,7 +176,6 @@
       ouikBar("pending");
       const v = await vm;
       if (id !== searchId) return;
-      const n = (v.links || []).length;
       // nouvelles publications Facebook lues pendant la recherche (sans doublon)
       // un même groupe Ouik (même lien) n'apparaît qu'une fois, d'où qu'il vienne
       const key = (l) => l.ouikLink ? l.ouikLink.replace(/\?.*/, "") : (l.page || "") + "|" + l.snippet.slice(0, 40);
@@ -183,7 +193,10 @@
       const c = (j.consulted || []).find((x) => /Ouikalendar/.test(x.name));
       if (c) { c.status = v.status || "erreur"; c.found = n; }
       ouik.pending = false; ouik.done = /^ok/.test(v.status || "");
-      ouik.fresh = new Set([...(v.options || []).map((o) => o.url), ...(v.links || []).map((l) => l.ouikLink)].filter(Boolean));
+      // « N groupes trouvés » ne compte que les nouveaux groupes de ta date où il reste de la place pour toi
+      const usable = [...okNew, ...fbNew].filter(joinable);
+      const n = usable.length;
+      ouik.fresh = new Set(usable.map((l) => l.ouikLink).filter(Boolean));
       const after = render(j);
       // un groupe trouvé fait baisser le meilleur prix : on le montre
       if (before && after && after.kind === "join" && after.url !== before.url && after.total < before.total) {
@@ -464,9 +477,10 @@
       const nodes = links.map((l) => {
         const n = tpl.content.firstElementChild.cloneNode(true);
         if (l.ouikLink && ouik.fresh.has(l.ouikLink)) n.classList.add("fresh");
+        const full = isFull(l);
         const b = n.querySelector(".badge");
-        b.textContent = { exacte: "Ta date", "durée différente": "Autre durée", proche: "Date proche", "même mois": "Même mois" }[l.match] ?? "Date à vérifier";
-        b.dataset.m = l.match;
+        b.textContent = full ? "Complet" : { exacte: "Ta date", "durée différente": "Autre durée", proche: "Date proche", "même mois": "Même mois" }[l.match] ?? "Date à vérifier";
+        b.dataset.m = full ? "complet" : l.match;
         n.querySelector(".from").textContent = l.source;
         n.querySelector(".when").textContent = (l.dates || []).slice(0, 3).map((d) => fr(d)).join(", ");
         // fiche Ouikalendar : « Capitaine X · N places libres · prix » au lieu du texte brut
@@ -482,7 +496,7 @@
           : l.snippet;
         const jl = safeUrl(l.ouikLink), pl = safeUrl(l.page);
         const join = n.querySelector(".join"), open = n.querySelector(".open");
-        if (jl) join.href = jl; else join.remove();
+        if (jl && !full) join.href = jl; else join.remove(); // pas de « Rejoindre » sur un groupe complet
         if (pl && pl !== jl) open.href = pl; else open.remove();
         const rm = n.querySelector(".remove");
         if (l.mine) {
@@ -499,9 +513,17 @@
       });
       // un forfait Ouik ne vaut que pour son jour : seuls les groupes de ta date sont affichés,
       // les autres (jours proches, même mois, date inconnue) sont repliés en dessous
-      const main = nodes.filter((_, i) => links[i].match === "exacte");
+      // les groupes complets de ta date sont aussi repliés : on ne peut plus les rejoindre
+      const main = nodes.filter((_, i) => joinable(links[i]));
+      const fullNodes = nodes.filter((_, i) => links[i].match === "exacte" && isFull(links[i]));
       const other = nodes.filter((_, i) => links[i].match !== "exacte");
       const more = [];
+      if (fullNodes.length) {
+        const d = el("details", "more");
+        d.append(el("summary", "", `${fullNodes.length} groupe${fullNodes.length > 1 ? "s" : ""} complet${fullNodes.length > 1 ? "s" : ""} pour ta date (plus de place pour toi)`));
+        d.append(...fullNodes);
+        more.push(d);
+      }
       if (other.length) {
         const d = el("details", "more");
         d.append(el("summary", "", `${other.length} message${other.length > 1 ? "s" : ""} pour d'autres dates (pas utilisable${other.length > 1 ? "s" : ""} pour ta sortie)`));
@@ -510,7 +532,7 @@
       }
       if (!main.length && !ouik.pending) main.push(el("p", "hint", "Aucun groupe Ouik pour ta date pour l'instant."));
       box.replaceChildren(...(ouik.pending ? [el("div", "skel", "Groupes Ouik en cours de lecture…")] : []), ...main, ...more);
-      $("linkCount").textContent = links.length - other.length;
+      $("linkCount").textContent = main.length;
     }
 
     // calendrier ±7 jours
@@ -814,4 +836,33 @@
   if (qs.get("partage") === "erreur") toast(`Partage non enregistré : ${qs.get("msg") || "aucun lien Ouik trouvé"}.`);
 
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+
+  // ---------- version ----------
+  // Une seule source pour la dernière version publiée : version.json (mis à jour par deploy-web.sh).
+  const VERSION = "33", VERSION_DATE = "2026-12-10";
+  const vDate = (d) => new Date(d + "T12:00:00Z").toLocaleDateString("fr-FR", { day: "numeric", month: "short", timeZone: "UTC" });
+  $("ver").textContent = `v${VERSION}`;
+  $("ver").title = `Version ${VERSION} du ${vDate(VERSION_DATE)}`;
+  $("appVersion").textContent = `Version ${VERSION} du ${vDate(VERSION_DATE)}`;
+  async function checkVersion() {
+    try {
+      const r = await fetch(`version.json?t=${Date.now()}`, { cache: "no-store" });
+      const v = await r.json();
+      if (!v.version || String(v.version) === VERSION) { $("updBar").hidden = true; return; }
+      $("updText").textContent = `Nouvelle version v${v.version} disponible (tu as la v${VERSION})`;
+      $("updBar").hidden = false;
+    } catch { /* hors ligne : on réessaiera */ }
+  }
+  $("updGo").addEventListener("click", async () => {
+    $("updGo").disabled = true;
+    $("updGo").textContent = "Mise à jour…";
+    try {
+      const reg = await navigator.serviceWorker?.getRegistration();
+      await reg?.update();
+      if (window.caches) await Promise.all((await caches.keys()).map((k) => caches.delete(k)));
+    } catch {}
+    location.reload();
+  });
+  checkVersion();
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") checkVersion(); });
 })();

@@ -12,18 +12,23 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="SerreCheap">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <link rel="stylesheet" href="style.css?v=20">
+  <link rel="stylesheet" href="style.css?v=33">
 </head>
 <body>
   <header class="top">
     <img src="icons/icon-192.png?v=2" alt="" width="34" height="34">
     <div class="top-title">
-      <h1>SerreCheap</h1>
+      <h1>SerreCheap <span class="ver" id="ver"></span></h1>
       <p>Ton forfait Serre Che au meilleur prix</p>
     </div>
     <button type="button" class="top-btn" id="helpBtn" aria-label="Mode d'emploi">?</button>
     <button type="button" class="top-btn" id="bellBtn" aria-label="Groupes surveillés">🔔<span class="top-count" id="bellCount" hidden>0</span></button>
   </header>
+  <!-- nouvelle version publiée : proposée en un geste -->
+  <div class="updbar" id="updBar" role="status" hidden>
+    <span id="updText">Nouvelle version disponible</span>
+    <button type="button" id="updGo">Mettre à jour</button>
+  </div>
   <!-- barre de suivi de la lecture des groupes Ouik -->
   <div class="ouikbar" id="ouikBar" role="status" aria-live="polite" hidden>
     <span class="spin" aria-hidden="true"></span><span class="ouikbar-text" id="ouikText"></span>
@@ -44,6 +49,7 @@
       </ol>
       <p class="hint">Les groupes sont lus en direct sur le groupe Facebook « Ouik Serre Chevalier », Ouikalendar et Ouik ; les groupes annulés ou complets sont écartés. Sur Ouik, tout le monde paie le prix final du groupe : plus on est, moins c'est cher. Commande au plus tard la veille avant 22h59.</p>
       <button type="button" class="cta" id="helpOk">C'est parti</button>
+      <p class="ver-line" id="appVersion"></p>
     </section>
 
     <!-- ======= RÉGLAGES (une ligne de pastilles) ======= -->
@@ -199,6 +205,6 @@
   </template>
 
   <script src="config.js"></script>
-  <script src="app.js?v=31"></script>
+  <script src="app.js?v=33"></script>
 </body>
 </html>

@@ -91,6 +91,7 @@ input[type="date"], input[type="url"] { width: 100%; border: 1px solid var(--lin
 .meta { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; font-size: .76rem; color: var(--muted); }
 .badge { padding: 2px 8px; border-radius: 99px; background: var(--bg); font-weight: 700; }
 .badge[data-m="exacte"] { background: var(--good-bg); color: var(--good); }
+.badge[data-m="complet"] { background: #f1f1f1; color: #777; }
 .badge[data-m="proche"] { background: #e6f1fb; color: #0b5a8f; }
 .snippet { margin: 6px 0 8px; font-size: .9rem; line-height: 1.4; }
 .actions { display: flex; gap: 8px; flex-wrap: wrap; }
@@ -277,3 +278,11 @@ main > *, .sheet-body > *, #results > * { min-width: 0; max-width: 100%; }
 .hero p, .hero a, .snippet, .opt-label, .opt-note, .link, .link a, .actions a, .fbstate, .hint { overflow-wrap: anywhere; }
 .hero-status { display: flex; width: fit-content; max-width: 100%; }
 .hero-label, .opt-label { white-space: pre-line; }
+
+/* version */
+.ver { font-size: .7rem; font-weight: 500; opacity: .7; margin-left: 4px; letter-spacing: 0; }
+.ver-line { margin-top: 8px; font-size: .78rem; color: var(--muted); }
+.updbar { position: sticky; top: 0; z-index: 30; display: flex; align-items: center; gap: 10px; padding: 10px 14px;
+  background: #fff4d6; color: #6b4b00; font-size: .85rem; border-bottom: 1px solid #f0dca0; }
+.updbar span { flex: 1; }
+.updbar button { border: 0; border-radius: 999px; padding: 7px 14px; background: #6b4b00; color: #fff; font-weight: 600; font-size: .85rem; }
