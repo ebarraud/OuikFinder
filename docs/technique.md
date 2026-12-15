@@ -285,6 +285,7 @@ Journaux : `C:\OuikFinder\vm\service.log` (VM) ; Supabase → Edge Functions →
 
 | Date | Version | Changement |
 |---|---|---|
+| 15/12/2026 | appli v39 | Aide : bouton vers le site de Ouik pour créer un compte (pas d'adresse directe : fenêtre « Compte » → « J'y vais ! »). |
 | 15/12/2026 | appli v38 | Aide : forfaits payés pour d'autres personnes (tous à activer), ancienne carte réutilisée (le forfait présent est effacé, CGV art. 6). |
 | 15/12/2026 | appli v37 | Aide : activation du forfait Ouik (e-mail à la fermeture du groupe, SMS le matin du premier jour, QR code ou 23 chiffres, totems). Sources : aide « Activation du forfait » et CGV art. 6 et 7 de Ouik. |
 | 15/12/2026 | appli v36 | Aide dans un panneau par-dessus le calendrier ; principe de Ouik et compte obligatoire expliqués (source : aide et CGV de Ouik, lues le 15/12/2026). |
