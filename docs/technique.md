@@ -281,6 +281,7 @@ Journaux : `C:\OuikFinder\vm\service.log` (VM) ; Supabase → Edge Functions →
 
 | Date | Version | Changement |
 |---|---|---|
+| 15/12/2026 | relais | Prix public de la fiche du jour et des surveillances : celui des jours de la sortie (avant : celui du premier jour chargé, faux autour d'un changement de tarif, ex. 54,50 € au lieu de 68 € le 19/12). |
 | 28/11/2026 | — | Recherche des sources, API de prix Ouik, premières versions OuikFinder. |
 | 29/11/2026 | lecteur v6 | VM sans tunnel : file `vm_jobs` interrogée par la VM (le pare-feu bloquait Cloudflare). Facebook abandonné. |
 | 29/11/2026 | appli | Nouveau nom **SerreCheap**, nouvelle interface, « Disponible tout de suite » / « Pour payer encore moins », sites consultés. |

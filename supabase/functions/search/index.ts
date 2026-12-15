@@ -211,7 +211,7 @@ async function ouikCalendar(from: string, persons: number): Promise<DayPrice[]> 
   return data;
 }
 
-async function ouikPrices(date: string, days: number, skiers: number) {
+async function ouikPrices(date: string, days: number, skiers: number, publicDays = days) {
   const tomorrow = addDays(new Date().toISOString().slice(0, 10), 1);
   const from = addDays(date, -7) < tomorrow ? tomorrow : addDays(date, -7);
   const sizes = [4, 5, 6, 7, 8];
@@ -232,7 +232,10 @@ async function ouikPrices(date: string, days: number, skiers: number) {
   const yourSize = Math.min(8, Math.max(4, skiers));
   const cal = cals[sizes.indexOf(yourSize)];
   const window = cal.filter((x) => x.date >= addDays(date, -7) && x.date <= addDays(date, 7));
-  const pub = cal[0]?.public ?? 68;
+  // prix public : celui des jours de la sortie (moyenne par jour), jamais celui du premier jour du calendrier,
+  // qui peut être dans une autre période tarifaire (54,50 € jusqu'au 18/12, 68 € ensuite)
+  const publicOn = (d: string) => cals.map((c) => byDate(c, d)).find(Boolean)?.public ?? 68;
+  const pub = Array.from({ length: publicDays }, (_, i) => publicOn(addDays(date, i))).reduce((s, x) => s + x, 0) / publicDays;
   return {
     ok: cals.some((c) => c.length),
     error: errors[0] ?? null,
@@ -692,7 +695,7 @@ const frDay = (d: string) => new Date(d + "T12:00:00Z").toLocaleDateString("fr-F
 
 /** Prix par personne pour le séjour selon la taille du groupe, et prix de référence (Holiski / public). */
 async function watchPrices(date: string, days: number, holiskiPass: boolean) {
-  const p = await ouikPrices(date, Math.min(days, 5), 4);
+  const p = await ouikPrices(date, Math.min(days, 5), 4, days);
   const k = days / Math.min(days, 5);
   const size = (n: number) => { const g = p.groupSizes.find((x) => x.persons === n); return g?.total != null ? +(g.total * k).toFixed(2) : null; };
   const stay = Array.from({ length: days }, (_, i) => addDays(date, i));
@@ -929,7 +932,7 @@ Deno.serve(async (req) => {
       db.from("search_log").insert({ ski_date: date }).then(() => db.from("search_log").delete().lt("at", new Date(Date.now() - 30 * 864e5).toISOString()));
 
       const [prices, skipass, web, okal, share, fb] = await Promise.allSettled([
-        ouikPrices(date, Math.min(days, 5), skiers),
+        ouikPrices(date, Math.min(days, 5), skiers, days),
         skipassForum(date, days),
         braveSearch(date, days),
         url.searchParams.get("vm") === "0" ? Promise.resolve({ status: "en cours (résultat séparé)", items: [] as Item[] }) : ouikalendar(date, days, deviceOf(req), req.signal),
@@ -956,7 +959,7 @@ Deno.serve(async (req) => {
         options.push({ kind, label, total: +total.toFixed(2), perDay: +(total / days).toFixed(2), url, note });
       const pub = p?.publicDay ?? 68;
       add("public", "Prix public (guichet ou e-shop)", pub * days, "https://www.serrechevalier-pass.com/",
-        "Tarif fixe de la saison, sans condition.");
+        "Tarif public pour ta date, sans condition.");
       if (p?.ok) {
         const mine = p.groupSizes.find((g) => g.persons === p.yourSize);
         if (mine?.perDay != null) {
@@ -985,7 +988,7 @@ Deno.serve(async (req) => {
         { group: "Prix", name: "Holiski – grille des prix par jour (relevée le 29/11/2026)", url: "https://www.holiskiserrechevalier.com/",
           status: hol.every((x) => x != null) ? "ok" : "hors saison" },
         { group: "Prix", name: "Serre Chevalier – prix public (e-shop officiel)", url: "https://www.serrechevalier-pass.com/",
-          status: "ok", detail: `${pub} € la journée adulte` },
+          status: "ok", detail: `${+pub.toFixed(2)} € la journée adulte` },
         { group: "Groupes à rejoindre", name: "Ouikalendar (lu par ta VM)", url: "https://www.ouikalendar.fr/",
           status: okRes.status, found: okRes.items.length },
         { group: "Groupes à rejoindre", name: "Groupes ajoutés à la main (les tiens et ceux que d'autres ont choisi de partager)", url: "https://ebarraud.github.io/OuikFinder/",
