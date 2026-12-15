@@ -287,9 +287,22 @@ main > *, .sheet-body > *, #results > * { min-width: 0; max-width: 100%; }
 .updbar span { flex: 1; }
 .updbar button { border: 0; border-radius: 999px; padding: 7px 14px; background: #6b4b00; color: #fff; font-weight: 600; font-size: .85rem; }
 
-/* comptage des utilisateurs (dans le mode d'emploi) */
-.stat { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
-.stat h3 { margin: 0 0 4px; font-size: .95rem; }
-.stat .field { margin-top: 8px; }
+/* aide : panneau par-dessus le calendrier, qui ne bouge pas */
+.backdrop { position: fixed; inset: 0; z-index: 35; background: rgba(8, 20, 38, .45); }
+.backdrop[hidden] { display: none; }
+.sheet.help { z-index: 40; height: auto; max-height: calc(100vh - 40px); max-height: calc(100dvh - 40px); }
+.sheet.help .sheet-head { padding-top: 10px; }
+body.help-open { overflow: hidden; }
+.help h3 { margin: 0 0 6px; font-size: 1rem; }
+.help p { margin: 0; font-size: .9rem; line-height: 1.45; }
+.help p.hint { margin-top: 10px; font-size: .78rem; }
+.help p.help-warn { margin-top: 12px; padding: 10px 12px; border-radius: 12px; background: var(--warn-bg); color: var(--warn); }
+.help-link { display: inline-block; margin-top: 12px; padding: 6px 0; color: var(--accent); font-weight: 600; font-size: .9rem; }
+.help-foot { padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); }
+.help .help-foot .cta { margin-top: 0; width: 100%; }
+/* comptage des appareils */
+.stat summary { cursor: pointer; font-size: .85rem; color: var(--muted); padding: 4px 0; }
+.stat .field { margin-top: 10px; }
 .stat .check { margin: 10px 0 0; }
 #statName { color: inherit; font-family: inherit; }
+#helpCard:focus { outline: none; }
