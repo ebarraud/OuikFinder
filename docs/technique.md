@@ -86,6 +86,7 @@ Toutes les routes demandent les en-têtes `Authorization: Bearer <anonKey>` et `
 | `GET /search/month` | `month=AAAA-MM` (+ en-tête `x-device`) | `{month, monthStart, monthEnd, from, days: {AAAA-MM-JJ: {public, holiski, ouik: {4..8}}}, groups: [{link, start, days, members, places, price, due, captain, sources, page, mine}], facebook, generatedAt}` |
 | `GET /search/vm` | `date`, `days` | `{status, links, options}` (Ouikalendar seul) |
 | `POST /search/share` | en-tête `x-device` ; `{url ou text, date, note?, public?, check?}` | `{ok, link, skiDate, public}` ; enregistre dans `shared_links` au nom de l'appareil (date obligatoire, sinon cherchée dans le texte). `check: true` = repère seulement le lien et la date sans rien enregistrer (page de partage). |
+| `POST /search/visit` | en-tête `x-device` ; `{search?, name?, forget?}` | `{ok}` ; compte la visite (et la recherche) du jour pour cet appareil ; `forget` efface l'appareil |
 | `POST /search/unshare` | en-tête `x-device` ; `{url}` | `{ok}` ; supprime un groupe ajouté par cet appareil |
 | `POST /search/watch` | `{sub, date, days, skiers, holiskiPass, ouikLink, captain}` | `{ok, id, pushed}` ; crée/réactive la surveillance (unique par navigateur + groupe) et envoie « Surveillance activée » |
 | `POST /search/unwatch` | `{endpoint, ouikLink}` | `{ok}` ; `active = false` |
@@ -178,6 +179,7 @@ Voir [`supabase/schema.sql`](../supabase/schema.sql) (script complet et comment�
 | `shared_links` | Groupes ajoutés à la main, rattachés à l'appareil (`owner`), privés sauf si `public`. Masqués après leur date. |
 | `okal_groups` | Groupes vus sur Ouikalendar lors des recherches (lien, date), repris 7 jours dans le calendrier du mois. |
 | `ouik_orders` | État des groupes Ouik déjà vérifiés (annulé, inscrits, prix, dates). Effacé 75 jours après la dernière lecture. |
+| `devices`, `device_days` | Comptage des appareils : empreinte de l'identifiant anonyme, type d'appareil, prénom facultatif, première et dernière visite ; recherches par jour. Pas d'adresse IP. Effacés 6 mois après la dernière visite ou sur refus. |
 | `vm_jobs` | File des lectures Ouikalendar (supprimées au bout d'un jour ; une demande non prise en 2 min est ignorée). |
 | `watches` | Groupes surveillés. |
 
@@ -190,7 +192,7 @@ RLS activé partout sans politique : seul le relais (rôle service) lit et écri
 | Source | Accès | Remarque |
 |---|---|---|
 | API Ouik | `GET https://www.ouik-serrechevalier.ski/api/pricing/view/date?date=AAAA-MM-JJ&nbPerson=4..8&dayNumber=1` | Non officielle. Prix par personne et par jour en centimes (`pricing.price`), `currentPrice` = prix public. Pas de CORS (d'où le relais). |
-| Holiski | Grille codée dans le relais (`HOLISKI`, relevée le 29/11/2026 sur holiskiserrechevalier.com) | À mettre à jour si les tarifs changent. Abonnement 29 € (23 € avec parrain). |
+| Holiski | Grille codée dans le relais (`HOLISKI`, relevée le 29/11/2026 sur holiskiserrechevalier.com, vérifiée le 15/12/2026) | À mettre à jour si les tarifs changent. Abonnement 29 € (23 € avec parrain). |
 | Ouikalendar | Lu par la VM (navigateur invisible) | Site d'un particulier, aucune API, pas de lien direct vers une date. |
 | Forum Skipass | Page des sujets de Serre Chevalier, sujets « ouik / forfait / groupe » (6 max) | Sujets dont le dernier message date d'avant 2026 ignorés. |
 | Recherche web | API Brave Search (secret `BRAVE_API_KEY`), 3 requêtes, 8 pages lues max | Facebook exclu. |
@@ -283,6 +285,7 @@ Journaux : `C:\OuikFinder\vm\service.log` (VM) ; Supabase → Edge Functions →
 
 | Date | Version | Changement |
 |---|---|---|
+| 15/12/2026 | appli v35 + relais | Annonces de logement du groupe Facebook écartées (`isLodgingAd`). Comptage anonyme des appareils (route `/search/visit`, tables `devices` et `device_days`), prénom facultatif, refus possible. Grille Holiski vérifiée : aucun écart. |
 | 15/12/2026 | relais | Ouverture rapide : état des groupes Ouik gardé dans la table `ouik_orders` (commune à tous), seuls les groupes ouverts ou nouveaux sont relus en direct ; plus de limite de 80 liens. |
 | 15/12/2026 | relais | Prix public de la fiche du jour et des surveillances : celui des jours de la sortie (avant : celui du premier jour chargé, faux autour d'un changement de tarif, ex. 54,50 € au lieu de 68 € le 19/12). |
 | 28/11/2026 | — | Recherche des sources, API de prix Ouik, premières versions OuikFinder. |

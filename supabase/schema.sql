@@ -128,6 +128,39 @@ alter table public.ouik_orders enable row level security;
 revoke all on public.ouik_orders from anon, authenticated;
 grant select, insert, update, delete on public.ouik_orders to service_role;
 
+-- Compteur d'utilisation : un appareil = une ligne (empreinte de l'identifiant anonyme de l'appli, jamais l'adresse IP).
+-- Prénom seulement si l'utilisateur l'a donné. Effacé 6 mois après la dernière visite, ou tout de suite s'il refuse le comptage.
+create table if not exists public.devices (
+  id          text primary key,
+  platform    text not null,
+  name        text,
+  first_seen  timestamptz not null default now(),
+  last_seen   timestamptz not null default now()
+);
+create table if not exists public.device_days (
+  device_id  text not null references public.devices(id) on delete cascade,
+  day        date not null,
+  searches   integer not null default 0,
+  primary key (device_id, day)
+);
+alter table public.devices enable row level security;
+alter table public.device_days enable row level security;
+revoke all on public.devices, public.device_days from anon, authenticated;
+grant select, insert, update, delete on public.devices, public.device_days to service_role;
+
+create or replace function public.track_visit(p_id text, p_platform text, p_search boolean, p_name text default null)
+returns void language sql security invoker set search_path = public as $$
+  insert into devices as d (id, platform, name) values (p_id, p_platform, nullif(p_name, ''))
+  on conflict (id) do update set last_seen = now(), platform = excluded.platform,
+    name = case when p_name is null then d.name else nullif(p_name, '') end;
+  insert into device_days as x (device_id, day, searches)
+  values (p_id, (now() at time zone 'Europe/Paris')::date, p_search::int)
+  on conflict (device_id, day) do update set searches = x.searches + excluded.searches;
+  delete from devices where last_seen < now() - interval '6 months';
+$$;
+revoke all on function public.track_visit(text, text, boolean, text) from public, anon, authenticated;
+grant execute on function public.track_visit(text, text, boolean, text) to service_role;
+
 -- Trace minimale des recherches (date cherchée + heure) : sert à sauter les lectures Facebook inutiles (30 jours)
 create table if not exists public.search_log (
   id        bigint generated always as identity primary key,

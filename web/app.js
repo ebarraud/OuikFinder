@@ -148,6 +148,17 @@
     setTimeout(() => { $("ouikBar").hidden = true; }, 800);
   });
 
+  // ---------- comptage des appareils (anonyme, refusable dans le mode d'emploi) ----------
+  const STAT_KEY = "serrecheap-stat"; // { off, name, seen }
+  const stat = (() => { try { return JSON.parse(localStorage.getItem(STAT_KEY) || "{}"); } catch { return {}; } })();
+  const saveStat = () => { try { localStorage.setItem(STAT_KEY, JSON.stringify(stat)); } catch {} };
+  let lastVisit = 0;
+  function visit(body = {}) {
+    if (stat.off && !body.forget) return;
+    lastVisit = Date.now();
+    fetch(`${api}/visit`, { method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify(body) }).catch(() => {});
+  }
+
   // ---------- recherche ----------
   let searchId = 0;
   let vmAbort = null;
@@ -161,6 +172,7 @@
     $("heroNew").hidden = true;
     const q = `date=${state.date}&days=${state.days}&skiers=${state.skiers}`;
     const id = ++searchId;
+    visit({ search: true });
     // Ouikalendar (lu par la VM) est lent : on le lance à part et on l'ajoute dès qu'il arrive.
     // La recherche précédente est abandonnée : le relais retire sa demande de la file de la VM.
     vmAbort?.abort();
@@ -799,6 +811,26 @@
     showHelp(false);
     if (firstVisit) { firstVisit = false; openDay(state.date); }
   });
+
+  // ---------- réglages du comptage ----------
+  $("statName").value = stat.name || "";
+  $("statOff").checked = !!stat.off;
+  $("statName").disabled = !!stat.off;
+  $("statName").addEventListener("change", () => {
+    stat.name = $("statName").value.trim().slice(0, 30); saveStat();
+    visit({ name: stat.name });
+  });
+  $("statOff").addEventListener("change", () => {
+    stat.off = $("statOff").checked; saveStat();
+    $("statName").disabled = stat.off;
+    visit(stat.off ? { forget: true } : { name: stat.name || "" });
+  });
+  $("statOk").addEventListener("click", () => { stat.seen = true; saveStat(); $("statBar").hidden = true; });
+  if (firstVisit) { stat.seen = true; saveStat(); } // le mode d'emploi, affiché d'office, contient déjà l'information
+  $("statBar").hidden = !!stat.seen;
+  visit();
+  // appli laissée ouverte puis reprise plus tard : nouvelle visite
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && Date.now() - lastVisit > 30 * 60e3) visit(); });
 
   // ---------- démarrage : mois en cours, fiche du prochain samedi ----------
   paintChips();

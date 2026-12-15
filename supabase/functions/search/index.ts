@@ -249,7 +249,7 @@ async function ouikPrices(date: string, days: number, skiers: number, publicDays
   };
 }
 
-// ---------- 1 bis. Holiski (grille publiée sur holiskiserrechevalier.com, relevée le 29/11/2026) ----------
+// ---------- 1 bis. Holiski (grille publiée sur holiskiserrechevalier.com, relevée le 29/11/2026, vérifiée le 15/12/2026) ----------
 // d = prix adulte par jour de la semaine : [dim, lun, mar, mer, jeu, ven, sam]
 const HOLISKI: { from: string; to: string; d: number[] }[] = [
   { from: "2026-12-05", to: "2026-12-11", d: [42, 46.5, 46.5, 46.5, 46.5, 46.5, 42] },
@@ -493,6 +493,18 @@ function fbNextSlot(from = new Date()) {
   return null;
 }
 
+// Annonces de logement postées dans le groupe (l'appli ne parle que de forfaits). Un message qui cherche aussi un groupe
+// (« on loge à Briançon, on est 4, cherche 2 personnes pour un Ouik ») est gardé, comme tout message avec un lien Ouik.
+const LODGING_URL_RE = /\b(airbnb|abritel|booking|leboncoin|gites-de-france|vrbo)\.(com|fr)\b/i;
+const LODGING_RE = /\b(appart(?:ement)?s?|logements?|studios?|chalets?|h[ée]bergements?|g[iî]tes?|couchages?|chambres?|duplex)(?![a-zà-ÿ])/i;
+const PASS_RE = /\b(ouik|ou!k|forfaits?|ski-?pass|pass)\b/i;
+const GROUP_WORDS_RE = /\b(groupes?|rejoindre|rejoins|rejoignez|capitaine|compl[ée]ter)(?![a-zà-ÿ])/i;
+function isLodgingAd(text: string) {
+  const t = text.replace(/ouik-serrechevalier/gi, "ouik");
+  if (PASS_RE.test(t)) return false;
+  return LODGING_URL_RE.test(t) || (LODGING_RE.test(t) && !GROUP_WORDS_RE.test(t));
+}
+
 async function facebook(date: string, days: number): Promise<{ items: Item[]; consulted: Consulted; state: any }> {
   const since = new Date(Date.now() - 45 * 864e5).toISOString();
   const [{ data }, last, skipped] = await Promise.all([
@@ -502,6 +514,7 @@ async function facebook(date: string, days: number): Promise<{ items: Item[]; co
   ]);
   const items: Item[] = [];
   for (const p of data ?? []) {
+    if (!p.ouik_links?.length && isLodgingAd(String(p.text ?? ""))) continue;
     const dates: string[] = p.dates ?? [];
     const snippet = String(p.text ?? "").replace(/\s+/g, " ").slice(0, 220) || "Publication du groupe Facebook";
     const base = { source: "Facebook", page: p.url ?? FB_GROUP, snippet, dates, match: matchLevel(dates, date, days), postedAt: p.posted_at };
@@ -866,6 +879,22 @@ Deno.serve(async (req) => {
       if (error) return json({ error: error.message }, 500);
       return json({ ok: true, link, skiDate, public: !!body.public });
     }
+    if (req.method === "POST" && path === "/visit") {
+      // Compteur d'utilisation : un appareil = une ligne. L'identifiant de l'appli n'est pas gardé, seulement son empreinte.
+      const device = deviceOf(req);
+      if (!device) return json({ error: "appareil non reconnu" }, 400);
+      const b = await req.json().catch(() => ({}));
+      const id = (await sha256hex("visite:" + device)).slice(0, 20);
+      if (b.forget) {
+        const { error } = await db.from("devices").delete().eq("id", id);
+        return error ? json({ error: error.message }, 500) : json({ ok: true });
+      }
+      const ua = req.headers.get("user-agent") ?? "";
+      const platform = /iPhone|iPad/i.test(ua) ? "iPhone" : /Android/i.test(ua) ? "Android" : "Ordinateur";
+      const name = typeof b.name === "string" ? b.name.replace(/\s+/g, " ").trim().slice(0, 30) : null; // null = inchangé, "" = effacé
+      const { error } = await db.rpc("track_visit", { p_id: id, p_platform: platform, p_search: !!b.search, p_name: name });
+      return error ? json({ error: error.message }, 500) : json({ ok: true });
+    }
     if (req.method === "POST" && path === "/unshare") {
       const device = deviceOf(req);
       const body = await req.json();
@@ -1064,7 +1093,7 @@ Deno.serve(async (req) => {
       const consulted: Consulted[] = [
         { group: "Prix", name: "Ouik – calendrier des prix (groupes de 4 à 8)", url: `${OUIK}/organize`,
           status: p?.ok ? "ok" : "indisponible", detail: p?.ok ? "prix en direct pour ta date et ±7 jours" : (p?.error ?? undefined) },
-        { group: "Prix", name: "Holiski – grille des prix par jour (relevée le 29/11/2026)", url: "https://www.holiskiserrechevalier.com/",
+        { group: "Prix", name: "Holiski – grille des prix par jour (vérifiée le 15/12/2026)", url: "https://www.holiskiserrechevalier.com/",
           status: hol.every((x) => x != null) ? "ok" : "hors saison" },
         { group: "Prix", name: "Serre Chevalier – prix public (e-shop officiel)", url: "https://www.serrechevalier-pass.com/",
           status: "ok", detail: `${+pub.toFixed(2)} € la journée adulte` },
