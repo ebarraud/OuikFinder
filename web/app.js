@@ -875,7 +875,7 @@
 
   // ---------- version ----------
   // Une seule source pour la dernière version publiée : version.json (mis à jour par deploy-web.sh).
-  const VERSION = "36", VERSION_DATE = "2026-12-15";
+  const VERSION = "37", VERSION_DATE = "2026-12-15";
   const vDate = (d) => new Date(d + "T12:00:00Z").toLocaleDateString("fr-FR", { day: "numeric", month: "short", timeZone: "UTC" });
   $("ver").textContent = `v${VERSION}`;
   $("ver").title = `Version ${VERSION} du ${vDate(VERSION_DATE)}`;

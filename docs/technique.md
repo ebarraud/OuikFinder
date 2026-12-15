@@ -285,6 +285,7 @@ Journaux : `C:\OuikFinder\vm\service.log` (VM) ; Supabase → Edge Functions →
 
 | Date | Version | Changement |
 |---|---|---|
+| 15/12/2026 | appli v37 | Aide : activation du forfait Ouik (e-mail à la fermeture du groupe, SMS le matin du premier jour, QR code ou 23 chiffres, totems). Sources : aide « Activation du forfait » et CGV art. 6 et 7 de Ouik. |
 | 15/12/2026 | appli v36 | Aide dans un panneau par-dessus le calendrier ; principe de Ouik et compte obligatoire expliqués (source : aide et CGV de Ouik, lues le 15/12/2026). |
 | 15/12/2026 | appli v35 + relais | Annonces de logement du groupe Facebook écartées (`isLodgingAd`). Comptage anonyme des appareils (route `/search/visit`, tables `devices` et `device_days`), prénom facultatif, refus possible. Grille Holiski vérifiée : aucun écart. |
 | 15/12/2026 | relais | Ouverture rapide : état des groupes Ouik gardé dans la table `ouik_orders` (commune à tous), seuls les groupes ouverts ou nouveaux sont relus en direct ; plus de limite de 80 liens. |
