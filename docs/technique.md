@@ -285,6 +285,7 @@ Journaux : `C:\OuikFinder\vm\service.log` (VM) ; Supabase → Edge Functions →
 
 | Date | Version | Changement |
 |---|---|---|
+| 15/12/2026 | appli v36 | Aide dans un panneau par-dessus le calendrier ; principe de Ouik et compte obligatoire expliqués (source : aide et CGV de Ouik, lues le 15/12/2026). |
 | 15/12/2026 | appli v35 + relais | Annonces de logement du groupe Facebook écartées (`isLodgingAd`). Comptage anonyme des appareils (route `/search/visit`, tables `devices` et `device_days`), prénom facultatif, refus possible. Grille Holiski vérifiée : aucun écart. |
 | 15/12/2026 | relais | Ouverture rapide : état des groupes Ouik gardé dans la table `ouik_orders` (commune à tous), seuls les groupes ouverts ou nouveaux sont relus en direct ; plus de limite de 80 liens. |
 | 15/12/2026 | relais | Prix public de la fiche du jour et des surveillances : celui des jours de la sortie (avant : celui du premier jour chargé, faux autour d'un changement de tarif, ex. 54,50 € au lieu de 68 € le 19/12). |

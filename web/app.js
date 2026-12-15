@@ -802,15 +802,18 @@
   let firstVisit = false;
   try { firstVisit = !localStorage.getItem(HELP_KEY); } catch {}
   function showHelp(on) {
-    $("helpCard").hidden = !on;
-    if (on) { closeDay(); $("watchCard").hidden = true; window.scrollTo({ top: 0, behavior: "smooth" }); }
+    $("helpCard").hidden = $("helpBack").hidden = !on;
+    document.body.classList.toggle("help-open", on);
+    if (on) { $("helpBody").scrollTop = 0; $("helpCard").focus({ preventScroll: true }); }
   }
-  $("helpBtn").addEventListener("click", () => showHelp($("helpCard").hidden));
-  $("helpOk").addEventListener("click", () => {
+  function closeHelp() {
     try { localStorage.setItem(HELP_KEY, "1"); } catch {}
     showHelp(false);
     if (firstVisit) { firstVisit = false; openDay(state.date); }
-  });
+  }
+  $("helpBtn").addEventListener("click", () => ($("helpCard").hidden ? showHelp(true) : closeHelp()));
+  for (const id of ["helpOk", "helpClose", "helpBack"]) $(id).addEventListener("click", closeHelp);
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("helpCard").hidden) closeHelp(); });
 
   // ---------- réglages du comptage ----------
   $("statName").value = stat.name || "";
@@ -872,7 +875,7 @@
 
   // ---------- version ----------
   // Une seule source pour la dernière version publiée : version.json (mis à jour par deploy-web.sh).
-  const VERSION = "35", VERSION_DATE = "2026-12-15";
+  const VERSION = "36", VERSION_DATE = "2026-12-15";
   const vDate = (d) => new Date(d + "T12:00:00Z").toLocaleDateString("fr-FR", { day: "numeric", month: "short", timeZone: "UTC" });
   $("ver").textContent = `v${VERSION}`;
   $("ver").title = `Version ${VERSION} du ${vDate(VERSION_DATE)}`;
