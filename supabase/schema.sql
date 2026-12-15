@@ -117,6 +117,17 @@ create table if not exists public.okal_groups (
 );
 alter table public.okal_groups enable row level security;
 
+-- État des groupes Ouik déjà vérifiés, commun à tous les utilisateurs : un groupe annulé ou passé n'est plus revérifié
+create table if not exists public.ouik_orders (
+  id          text primary key,                    -- ord_…
+  state       jsonb,                               -- type Order du relais ; null = Ouik n'a pas répondu
+  checked_at  timestamptz not null default now(),
+  dead_since  timestamptz                          -- première lecture « annulé ou passé », null si ouvert
+);
+alter table public.ouik_orders enable row level security;
+revoke all on public.ouik_orders from anon, authenticated;
+grant select, insert, update, delete on public.ouik_orders to service_role;
+
 -- Trace minimale des recherches (date cherchée + heure) : sert à sauter les lectures Facebook inutiles (30 jours)
 create table if not exists public.search_log (
   id        bigint generated always as identity primary key,

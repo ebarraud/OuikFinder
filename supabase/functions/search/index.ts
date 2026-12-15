@@ -563,7 +563,6 @@ function isGroupOffer(it: Item) {
 // GET {OUIK}/api/orders/{ord_…} (public, utilisé par la page du groupe) : nombre de participants, prix,
 // date, durée, date limite. 404 = groupe annulé par l'organisateur.
 type Order = { cancelled: boolean; members?: number; price?: number; start?: string; days?: number; due?: string; captain?: string | null };
-const orderCache = new Map<string, { at: number; o: Order | null }>();
 // au plus 6 lectures Ouik en même temps : 40 d'un coup finissaient en délai dépassé (groupes non vérifiés)
 let orderActive = 0;
 const orderQueue: (() => void)[] = [];
@@ -572,16 +571,94 @@ async function orderSlot<T>(fn: () => Promise<T>): Promise<T> {
   orderActive++;
   try { return await fn(); } finally { orderActive--; orderQueue.shift()?.(); }
 }
-async function ouikOrder(link: string | null): Promise<Order | null> {
-  const id = String(link ?? "").match(/group\/(ord_[A-Za-z0-9-]+)/)?.[1];
-  if (!id) return null;
-  const c = orderCache.get(id);
-  // un état lu est gardé 2 min ; un échec seulement 15 s (sinon le groupe resterait non vérifié 2 min)
-  if (c && Date.now() - c.at < (c.o ? 120_000 : 15_000)) return c.o;
-  let o = await orderSlot(() => fetchOrder(id));
-  if (!o) { await new Promise((r) => setTimeout(r, 700)); o = await orderSlot(() => fetchOrder(id)); } // un nouvel essai
-  orderCache.set(id, { at: Date.now(), o });
-  return o;
+// Mémoire commune à tous les utilisateurs (table ouik_orders) : vérifier tous les liens à chaque ouverture prenait ~30 s,
+// alors que presque tous sont des groupes annulés ou passés.
+// - groupe terminé (annulé, date limite ou date de ski passée) : état repris de la base, sans interroger Ouik ;
+// - groupe ouvert : relu en direct sur Ouik si sa dernière lecture a plus de 2 min (places et prix à jour) ;
+// - annulation : confirmée une seule fois, 6 h plus tard et en arrière-plan, au cas où Ouik aurait répondu 404 par erreur.
+type OrderRow = { id: string; state: Order | null; checked_at: string; dead_since: string | null };
+const FRESH = 120_000, RETRY = 10 * 60_000, FALLBACK = 30 * 60_000, CONFIRM = 6 * 3600_000;
+const orderId = (link: unknown) => String(link ?? "").match(/group\/(ord_[A-Za-z0-9-]+)/)?.[1] ?? null;
+const parisToday = () => new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Paris" });
+const isPast = (o: Order) => (!!o.due && Date.parse(o.due) < Date.now()) || (!!o.start && o.start.slice(0, 10) < parisToday());
+const age = (iso: string) => Date.now() - Date.parse(iso);
+
+/** Tâche poursuivie après la réponse à l'utilisateur. */
+function background(p: Promise<unknown>) {
+  const q = p.catch((e) => console.error("arrière-plan", String(e?.message ?? e)));
+  (globalThis as any).EdgeRuntime?.waitUntil?.(q);
+}
+
+async function orderRows(ids: string[]): Promise<Map<string, OrderRow>> {
+  const parts: string[][] = [];
+  for (let i = 0; i < ids.length; i += 80) parts.push(ids.slice(i, i + 80));
+  const res = await Promise.all(parts.map((p) => db.from("ouik_orders").select("id, state, checked_at, dead_since").in("id", p)));
+  for (const x of res) if (x.error) console.error("ouik_orders", x.error.message);
+  return new Map(res.flatMap((x) => (x.data ?? []) as OrderRow[]).map((x) => [x.id, x]));
+}
+
+/** Lit un groupe sur Ouik et mémorise son état. Deux demandes simultanées du même groupe ne font qu'une lecture. */
+const orderPending = new Map<string, Promise<Order | null>>();
+function checkOrder(id: string, row?: OrderRow): Promise<Order | null> {
+  const running = orderPending.get(id);
+  if (running) return running;
+  const p = (async () => {
+    let o = await orderSlot(() => fetchOrder(id));
+    if (!o) { await new Promise((r) => setTimeout(r, 700)); o = await orderSlot(() => fetchOrder(id)); } // un nouvel essai
+    const now = new Date().toISOString();
+    if (o) {
+      const dead = o.cancelled || isPast(o);
+      const state = dead ? { ...o, captain: null } : o;
+      const { error } = await db.from("ouik_orders").upsert({ id, state, checked_at: now, dead_since: dead ? row?.dead_since ?? now : null });
+      if (error) console.error("ouik_orders", error.message);
+      return o;
+    }
+    // Ouik ne répond pas : un état ouvert lu il y a moins de 30 min reste utilisable, sinon le groupe est « non vérifié »
+    if (!row) await db.from("ouik_orders").upsert({ id, state: null, checked_at: now, dead_since: null }, { ignoreDuplicates: true });
+    else if (!row.state) await db.from("ouik_orders").update({ checked_at: now }).eq("id", id).is("state", null);
+    return row?.state && age(row.checked_at) < FALLBACK ? row.state : null;
+  })().finally(() => orderPending.delete(id));
+  orderPending.set(id, p);
+  return p;
+}
+
+/** État des groupes, dans l'ordre de priorité donné. Au plus `liveMax` lectures Ouik pendant que l'utilisateur attend, le reste après. */
+async function ouikOrders(links: string[], liveMax = 24): Promise<Map<string, Order | null>> {
+  const out = new Map<string, Order | null>();
+  const idOf = new Map(links.map((l) => [l, orderId(l)] as const).filter((x): x is readonly [string, string] => !!x[1]));
+  const rows = await orderRows([...new Set(idOf.values())]);
+  const open: [string, string][] = [], fresh: [string, string][] = [], later: string[] = [];
+  for (const [l, id] of idOf) {
+    const row = rows.get(id);
+    const o = row?.state ?? null;
+    if (row && o && (o.cancelled || isPast(o))) {
+      out.set(l, o.due && Date.parse(o.due) < Date.now() ? { ...o, cancelled: true } : o);
+      const confirmed = row.dead_since && Date.parse(row.checked_at) - Date.parse(row.dead_since) >= CONFIRM;
+      if (!isPast(o) && !confirmed && age(row.checked_at) >= CONFIRM) later.push(id);
+    } else if (row && o) {
+      out.set(l, o);
+      if (age(row.checked_at) >= FRESH) open.push([l, id]);
+    } else {
+      out.set(l, null);
+      if (!row || age(row.checked_at) >= RETRY) fresh.push([l, id]);
+    }
+  }
+  const todo = [...open, ...fresh];
+  for (const [l, id] of todo.slice(liveMax)) { out.set(l, null); later.push(id); } // jamais de prix non vérifié
+  await Promise.all(todo.slice(0, liveMax).map(async ([l, id]) => out.set(l, await checkOrder(id, rows.get(id)))));
+  if (later.length) background(Promise.all(later.map((id) => checkOrder(id, rows.get(id)))));
+  return out;
+}
+const ouikOrder = async (link: string | null) => (link ? (await ouikOrders([link])).get(link) ?? null : null);
+
+/** Vérifie d'avance les nouveaux liens Facebook (lectures programmées), pour que personne n'attende à l'ouverture. */
+async function primeOrders() {
+  const { data } = await db.from("fb_posts").select("ouik_links").gte("posted_at", new Date(Date.now() - 14 * 864e5).toISOString())
+    .order("posted_at", { ascending: false }).limit(1000);
+  const ids = [...new Set((data ?? []).flatMap((p: any) => p.ouik_links ?? []).map(orderId).filter(Boolean) as string[])];
+  const rows = await orderRows(ids);
+  await Promise.all(ids.filter((id) => !rows.has(id)).slice(0, 120).map((id) => checkOrder(id)));
+  await db.from("ouik_orders").delete().lt("checked_at", new Date(Date.now() - 75 * 864e5).toISOString());
 }
 async function fetchOrder(id: string): Promise<Order | null> {
   let o: Order | null = null;
@@ -620,8 +697,8 @@ async function verifyGroups(items: Item[], date: string, days: number) {
     const r = VERIFY_RANK[it.match] ?? 5;
     if (!rank.has(l) || r < rank.get(l)!) rank.set(l, r);
   }
-  const links = [...rank.keys()].sort((a, b) => rank.get(a)! - rank.get(b)!).slice(0, 80);
-  const orders = new Map(await Promise.all(links.map(async (l) => [l, await ouikOrder(l)] as const)));
+  const links = [...rank.keys()].sort((a, b) => rank.get(a)! - rank.get(b)!);
+  const orders = await ouikOrders(links);
   let removed = 0;
   const kept = items.filter((it) => {
     const o = orders.get(cleanOuik(it.ouikLink) ?? "");
@@ -837,7 +914,9 @@ Deno.serve(async (req) => {
           }
         }
       }
-      return json(await fbRefresh(b.limit ? Math.min(30, Math.max(1, +b.limit)) : undefined));
+      const done = await fbRefresh(b.limit ? Math.min(30, Math.max(1, +b.limit)) : undefined);
+      background(primeOrders());
+      return json(done);
     }
     if (req.method === "POST" && path === "/watch-report") {
       const b = await req.json();
@@ -885,9 +964,9 @@ Deno.serve(async (req) => {
       for (const it of fbRes.items) addCand(it.ouikLink, "Facebook", it.page, it.postedAt ?? null);
       for (const it of sh) addCand(it.ouikLink, it.mine ? "Ajouté par toi" : "Partagé", null, it.postedAt ?? null, !!it.mine);
       for (const r of okal.data ?? []) addCand(r.ouik_link, "Ouikalendar", "https://www.ouikalendar.fr/", null);
-      const links = [...cands.keys()].slice(0, 80);
-      const orders = await Promise.all(links.map((l) => ouikOrder(l)));
-      const groups = links.map((l, i) => ({ l, o: orders[i] }))
+      const links = [...cands.keys()];
+      const orders = await ouikOrders(links);
+      const groups = links.map((l) => ({ l, o: orders.get(l) }))
         .filter(({ o }) => o && !o.cancelled && o.start && o.start >= monthStart && o.start <= monthEnd)
         .map(({ l, o }) => {
           const c = cands.get(l)!;

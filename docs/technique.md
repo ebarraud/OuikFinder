@@ -109,7 +109,8 @@ Chaque groupe trouvé (Ouikalendar, ajouté à la main, forums) est vérifié su
 - **404** → le groupe a été annulé par l'organisateur : il est retiré des résultats (même s'il reste affiché sur Ouikalendar).
 - `status` différent de `confirmed`, ou `dueDate` dépassée → plus rejoignable : retiré.
 - Sinon on utilise l'état réel : `nbPerson` (inscrits), `price` (prix actuel par personne et par jour, en centimes), `start` et `range` (date et durée), `dueDate` (date limite pour rejoindre), prénom + initiale du capitaine. Les noms des autres participants ne sont ni lus ni stockés.
-- Résultat gardé 2 min. Si Ouik ne répond pas, le groupe est gardé avec les infos de Ouikalendar.
+- L'état est gardé dans la table `ouik_orders`, commune à tous les utilisateurs (`ouikOrders()`). Groupe terminé (annulé, date limite ou date de ski passée) : repris de la base, sans appel à Ouik (une annulation est confirmée une seule fois, au moins 6 h après, en arrière-plan). Groupe ouvert : relu en direct si sa dernière lecture a plus de 2 min. Nouveau lien : vérifié pendant les lectures Facebook programmées (`primeOrders()`), sinon à la première recherche (24 lectures en direct au plus, le reste après la réponse).
+- Si Ouik ne répond pas : état ouvert lu il y a moins de 30 min conservé, sinon groupe « non vérifié » (sans prix), nouvel essai après 10 min.
 - La surveillance utilise aussi cette API : notification « a été annulé » et arrêt de la surveillance si le groupe disparaît de Ouik.
 
 ### Détails
@@ -176,6 +177,7 @@ Voir [`supabase/schema.sql`](../supabase/schema.sql) (script complet et comment�
 | `app_config` | Réglages : `fb_key_sha256` (empreinte de la clé VM), `vm_seen`, `vapid_public`, `vapid_private`. |
 | `shared_links` | Groupes ajoutés à la main, rattachés à l'appareil (`owner`), privés sauf si `public`. Masqués après leur date. |
 | `okal_groups` | Groupes vus sur Ouikalendar lors des recherches (lien, date), repris 7 jours dans le calendrier du mois. |
+| `ouik_orders` | État des groupes Ouik déjà vérifiés (annulé, inscrits, prix, dates). Effacé 75 jours après la dernière lecture. |
 | `vm_jobs` | File des lectures Ouikalendar (supprimées au bout d'un jour ; une demande non prise en 2 min est ignorée). |
 | `watches` | Groupes surveillés. |
 
@@ -281,6 +283,7 @@ Journaux : `C:\OuikFinder\vm\service.log` (VM) ; Supabase → Edge Functions →
 
 | Date | Version | Changement |
 |---|---|---|
+| 15/12/2026 | relais | Ouverture rapide : état des groupes Ouik gardé dans la table `ouik_orders` (commune à tous), seuls les groupes ouverts ou nouveaux sont relus en direct ; plus de limite de 80 liens. |
 | 15/12/2026 | relais | Prix public de la fiche du jour et des surveillances : celui des jours de la sortie (avant : celui du premier jour chargé, faux autour d'un changement de tarif, ex. 54,50 € au lieu de 68 € le 19/12). |
 | 28/11/2026 | — | Recherche des sources, API de prix Ouik, premières versions OuikFinder. |
 | 29/11/2026 | lecteur v6 | VM sans tunnel : file `vm_jobs` interrogée par la VM (le pare-feu bloquait Cloudflare). Facebook abandonné. |
