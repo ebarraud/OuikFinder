@@ -12,7 +12,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="SerreCheap">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <link rel="stylesheet" href="style.css?v=34">
+  <link rel="stylesheet" href="style.css?v=35">
 </head>
 <body>
   <header class="top">
@@ -28,6 +28,11 @@
   <div class="updbar" id="updBar" role="status" hidden>
     <span id="updText">Nouvelle version disponible</span>
     <button type="button" id="updGo">Mettre à jour</button>
+  </div>
+  <!-- information sur le comptage des appareils : une seule fois, pour ceux qui utilisaient déjà l'appli -->
+  <div class="updbar" id="statBar" role="status" hidden>
+    <span>SerreCheap compte maintenant les appareils qui l'utilisent, de façon anonyme. Détails et refus dans « ? ».</span>
+    <button type="button" id="statOk">OK</button>
   </div>
   <!-- barre de suivi de la lecture des groupes Ouik -->
   <div class="ouikbar" id="ouikBar" role="status" aria-live="polite" hidden>
@@ -48,6 +53,13 @@
         <li><b>Bouton +</b> : ajoute un lien de groupe Ouik reçu par message (privé, sauf si tu coches « le montrer aux autres »).</li>
       </ol>
       <p class="hint">Les groupes sont lus en direct sur le groupe Facebook « Ouik Serre Chevalier », Ouikalendar et Ouik ; les groupes annulés ou complets sont écartés. Sur Ouik, tout le monde paie le prix final du groupe : plus on est, moins c'est cher. Commande au plus tard la veille avant 22h59.</p>
+      <div class="stat">
+        <h3>Comptage des utilisateurs</h3>
+        <p class="hint">SerreCheap compte les appareils qui l'utilisent : type d'appareil, jours de visite et nombre de recherches. Pas de compte, pas d'adresse IP. C'est effacé 6 mois après ta dernière visite.</p>
+        <label class="field" for="statName">Ton prénom (facultatif, vu seulement par celui qui gère l'appli)</label>
+        <input type="text" id="statName" maxlength="30" autocomplete="given-name">
+        <label class="check"><input type="checkbox" id="statOff"> Ne pas compter cet appareil</label>
+      </div>
       <button type="button" class="cta" id="helpOk">C'est parti</button>
       <p class="ver-line" id="appVersion"></p>
     </section>
@@ -205,6 +217,6 @@
   </template>
 
   <script src="config.js"></script>
-  <script src="app.js?v=34"></script>
+  <script src="app.js?v=35"></script>
 </body>
 </html>

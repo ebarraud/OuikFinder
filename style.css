@@ -38,7 +38,7 @@ legend { font-size: .82rem; font-weight: 600; color: var(--muted); margin-bottom
 .chips::-webkit-scrollbar { display: none; }
 .chip { flex: none; border: 1px solid var(--line); background: var(--card); border-radius: 99px; padding: 8px 12px; font-size: .86rem; cursor: pointer; white-space: nowrap; }
 .chip[aria-pressed="true"] { background: var(--brand); color: var(--card); border-color: var(--brand); font-weight: 600; }
-input[type="date"], input[type="url"] { width: 100%; border: 1px solid var(--line); border-radius: 12px; padding: 12px; background: var(--card); font-size: 1rem; min-height: 46px; }
+input[type="date"], input[type="url"], #statName { width: 100%; border: 1px solid var(--line); border-radius: 12px; padding: 12px; background: var(--card); font-size: 1rem; min-height: 46px; }
 .two { display: grid; gap: 16px; }
 @media (min-width: 460px) { .two { grid-template-columns: 1.4fr 1fr; } }
 .segmented { display: grid; grid-template-columns: repeat(6, 1fr); background: var(--bg); border-radius: 12px; padding: 3px; gap: 3px; }
@@ -286,3 +286,10 @@ main > *, .sheet-body > *, #results > * { min-width: 0; max-width: 100%; }
   background: #fff4d6; color: #6b4b00; font-size: .85rem; border-bottom: 1px solid #f0dca0; }
 .updbar span { flex: 1; }
 .updbar button { border: 0; border-radius: 999px; padding: 7px 14px; background: #6b4b00; color: #fff; font-weight: 600; font-size: .85rem; }
+
+/* comptage des utilisateurs (dans le mode d'emploi) */
+.stat { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+.stat h3 { margin: 0 0 4px; font-size: .95rem; }
+.stat .field { margin-top: 8px; }
+.stat .check { margin: 10px 0 0; }
+#statName { color: inherit; font-family: inherit; }
