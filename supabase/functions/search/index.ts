@@ -4,7 +4,11 @@
 // GET  /search?date=AAAA-MM-JJ&days=N&skiers=N  → prix Ouik + liens trouvés
 // POST /search/share     {url, date?, note?}     → enregistre un lien partagé
 // POST /search/watch | /search/unwatch           → surveiller un groupe (notifications)
-// POST /search/watch-report {key, date, items}   → la VM envoie la lecture des dates surveillées depuis Facebook
+// POST /search/watch-report {key, date, items}   → la VM envoie la lecture des dates surveillées
+// POST /search/fb-report {key, ok, posts, …}     → la VM envoie sa lecture du groupe Facebook (demandée via vm_take_fb)
+// POST /search/fb-refresh {key}                  → pg_cron : lecture du groupe Facebook (VM ou Apify, à tour de rôle)
+// GET  /search/fb-health?key=…                   → surveillance : dernières lectures, crédit Apify, état de la VM
+// POST /search/admin-alerts {key, sub}           → notifications de surveillance pour l'administrateur
 // Ouikalendar : la VM du bureau prend les demandes dans la table vm_jobs (fonctions vm_take_job / vm_finish_job)
 
 import { createClient } from "npm:@supabase/supabase-js@2";
@@ -425,22 +429,174 @@ async function shared(date: string, days: number, device: string | null): Promis
 }
 
 // ---------- 5. Groupe Facebook public « Ouik Serre Chevalier » ----------
-// Lu sans compte Facebook (comme un visiteur) par l'outil Apify « facebook-groups-scraper » : jeudi, vendredi, samedi
+// Lu sans compte Facebook (comme un visiteur), à tour de rôle par la VM du bureau et par l'outil Apify « facebook-groups-scraper » (voir 5 bis) : jeudi, vendredi, samedi
 // à 7h, 13h, 17h, 18h, 19h, 20h, 21h, 22h, les autres jours à 12h et 17h (hors créneaux repères : sautés sans activité) (pg_cron → fb_refresh_call() → POST /search/fb-refresh). Les publications sont gardées dans la table fb_posts.
 const FB_GROUP = "https://www.facebook.com/groups/484792575772143/";
-// lecture à la demande (pendant une recherche) : au plus une toutes les 20 min, jamais deux en même temps
-async function fbRefreshIfStale(): Promise<{ ran: boolean; result?: any }> {
-  const [last, running] = await Promise.all([config("fb_last"), config("fb_running")]);
-  let at = 0;
-  try { at = Date.parse(JSON.parse(last?.value ?? "{}").at ?? "") || 0; } catch { /* */ }
-  if (Date.now() - at < 20 * 60e3) return { ran: false };
-  if (running && Date.now() - Date.parse(running.value) < 3 * 60e3) return { ran: false };
-  await db.from("app_config").upsert({ key: "fb_running", value: new Date().toISOString(), updated_at: new Date().toISOString() });
-  try { return { ran: true, result: await fbRefresh() }; }
-  finally { await db.from("app_config").delete().eq("key", "fb_running"); }
+// ---------- 5 bis. Deux lecteurs en alternance : la VM du bureau (gratuit) et Apify (tant qu'il reste du crédit) ----------
+// Chaque lecture (créneau pg_cron ou recherche) va à tour de rôle à la VM puis à Apify (clé fb_next_source).
+// Si l'un n'est pas disponible (VM éteinte ou en pause, crédit Apify épuisé), l'autre lit. Si la VM échoue sur un
+// créneau, Apify la remplace tout de suite (s'il reste du crédit). Chaque lecture est notée dans la table fb_reads.
+const nowIso = () => new Date().toISOString();
+const setCfg = (key: string, value: string) => db.from("app_config").upsert({ key, value, updated_at: nowIso() });
+const delCfg = (key: string) => db.from("app_config").delete().eq("key", key);
+const isFuture = (c: { value: string } | null) => !!c && Date.parse(c.value) > Date.now();
+const ageMs = (c: { updated_at: string } | null) => (c ? Date.now() - Date.parse(c.updated_at) : Infinity);
+
+async function logRead(r: { source: string; trigger: string; ok: boolean; seen?: number; posts?: number; links?: number; error?: string | null }) {
+  await db.from("fb_reads").insert({ ...r, error: r.error ? String(r.error).slice(0, 300) : null });
+  await db.from("fb_reads").delete().lt("at", new Date(Date.now() - 60 * 864e5).toISOString());
 }
 
-async function fbRefresh(limit?: number) {
+/** Crédit Apify restant (API « limits » du compte, gratuite). Marge de 0,30 $ : une lecture coûte 0,25 $ au plus. */
+async function apifyCredit(): Promise<{ ok: boolean; usage?: number; max?: number; endAt?: string }> {
+  const [t, out] = await Promise.all([config("apify_token"), config("apify_out")]);
+  if (!t?.value) return { ok: false };
+  if (isFuture(out)) return { ok: false, endAt: out!.value };
+  try {
+    const r = await fetch(`https://api.apify.com/v2/users/me/limits?token=${t.value}`, { signal: AbortSignal.timeout(6000) });
+    if (!r.ok) return { ok: true }; // inconnu : on essaie, une erreur de quota sera vue à la lecture
+    const d = (await r.json()).data;
+    const usage = +d.current.monthlyUsageUsd, max = +d.limits.maxMonthlyUsageUsd, endAt = d.monthlyUsageCycle?.endAt;
+    if (usage >= max - 0.3) { await apifyOut(endAt); return { ok: false, usage, max, endAt }; }
+    return { ok: true, usage, max, endAt };
+  } catch { return { ok: true }; }
+}
+async function apifyOut(endAt?: string) {
+  const until = endAt && Date.parse(endAt) > Date.now() ? endAt : new Date(Date.now() + 3 * 864e5).toISOString();
+  const was = await config("apify_out");
+  await setCfg("apify_out", until);
+  if (!isFuture(was)) {
+    const d = new Date(until).toLocaleDateString("fr-FR", { timeZone: "Europe/Paris", weekday: "long", day: "numeric", month: "long" });
+    await fbAlert("apify_out", `Crédit Apify épuisé jusqu'au ${d} : la VM lit seule le groupe Facebook.`, false);
+  }
+}
+
+async function vmState(): Promise<{ ok: boolean; why?: string }> {
+  const [seen, paused] = await Promise.all([config("vm_seen"), config("fb_vm_paused")]);
+  if (isFuture(paused)) return { ok: false, why: "VM en pause (Facebook)" };
+  if (ageMs(seen) > 3 * 60e3) return { ok: false, why: "VM éteinte ou lecteur arrêté" };
+  return { ok: true };
+}
+
+/** Alerte de surveillance : affichée dans l'appli, et notification à l'administrateur (au plus une par type toutes les 12 h). */
+async function fbAlert(kind: string, text: string, show = true) {
+  if (show) await setCfg("fb_alert", JSON.stringify({ kind, text, at: nowIso() }));
+  const last = await config(`fb_alert_sent_${kind}`);
+  if (ageMs(last) < 12 * 3600e3) return;
+  await setCfg(`fb_alert_sent_${kind}`, nowIso());
+  const sub = await config("admin_sub");
+  if (!sub) return;
+  await setupPush();
+  try {
+    await webpush.sendNotification(JSON.parse(sub.value), JSON.stringify({ title: "SerreCheap : lecture Facebook", body: text, url: "https://ebarraud.github.io/OuikFinder/" }), { TTL: 24 * 3600, urgency: "high" });
+  } catch (e: any) {
+    if (e?.statusCode === 404 || e?.statusCode === 410) await delCfg("admin_sub");
+    console.error("push admin", e?.statusCode, e?.body ?? e?.message);
+  }
+}
+async function fbAlertClear(kinds: string[]) {
+  const a = await config("fb_alert");
+  try { if (a && kinds.includes(JSON.parse(a.value).kind)) await delCfg("fb_alert"); } catch { await delCfg("fb_alert"); }
+}
+
+/** Surveillance à chaque créneau, même sauté : groupe pas lu depuis 26 h, VM qui ne prend plus les demandes. */
+async function fbWatchdog() {
+  const [last, pend, vm] = await Promise.all([config("fb_last"), config("fb_vm_request"), vmState()]);
+  if (pend && ageMs(pend) > 5 * 60e3) {
+    await delCfg("fb_vm_request");
+    await logRead({ source: "vm", trigger: (() => { try { return JSON.parse(pend.value).trigger; } catch { return "slot"; } })(), ok: false, error: "demande jamais prise par la VM" });
+  }
+  if (!vm.ok && vm.why?.startsWith("VM éteinte")) await fbAlert("vm_off", "La VM du bureau ne répond plus (éteinte ou lecteur arrêté) : ni Ouikalendar ni sa lecture Facebook. Apify lit seul tant qu'il reste du crédit.");
+  else await fbAlertClear(["vm_off"]);
+  let at = 0;
+  try { at = Date.parse(JSON.parse(last?.value ?? "{}").at ?? "") || 0; } catch { /* */ }
+  if (Date.now() - at > 26 * 3600e3) await fbAlert("stale", "Le groupe Facebook n'a pas été lu depuis plus de 26 h (VM et Apify indisponibles).");
+}
+
+/** Une lecture du groupe : choisit la source (alternance), dépose la demande pour la VM ou lit avec Apify. */
+async function fbRead(trigger: "slot" | "search", force?: "vm" | "apify"): Promise<{ source: string; ran: boolean; result?: any }> {
+  await setCfg("fb_last_try", nowIso());
+  const [vm, apify, next] = await Promise.all([vmState(), apifyCredit(), config("fb_next_source")]);
+  let src: "vm" | "apify" | "none" = force ?? (next?.value === "apify" ? "apify" : "vm");
+  if (!force) {
+    if (src === "vm" && !vm.ok) src = "apify";
+    if (src === "apify" && !apify.ok) src = vm.ok ? "vm" : "none";
+  }
+  if (src === "none") {
+    await logRead({ source: "aucune", trigger, ok: false, error: `${vm.why} ; crédit Apify épuisé` });
+    return { source: "none", ran: false };
+  }
+  await setCfg("fb_next_source", src === "vm" ? "apify" : "vm");
+  if (src === "vm") {
+    await setCfg("fb_vm_request", JSON.stringify({ at: nowIso(), trigger }));
+    return { source: "vm", ran: false }; // la VM répondra sur /fb-report d'ici une à deux minutes
+  }
+  const result = await fbRefreshLocked(trigger);
+  return { source: "apify", ran: true, result };
+}
+
+// lecture à la demande (pendant une recherche) : au plus une toutes les 20 min, quelle que soit la source
+async function fbRefreshIfStale(): Promise<{ ran: boolean; result?: any }> {
+  const [last, lastTry] = await Promise.all([config("fb_last"), config("fb_last_try")]);
+  let at = 0;
+  try { at = Date.parse(JSON.parse(last?.value ?? "{}").at ?? "") || 0; } catch { /* */ }
+  if (Date.now() - at < 20 * 60e3 || ageMs(lastTry) < 20 * 60e3) return { ran: false };
+  const r = await fbRead("search");
+  return { ran: r.ran, result: r.result };
+}
+
+// Apify : jamais deux lectures en même temps (verrou fb_running)
+async function fbRefreshLocked(trigger: string, limit?: number) {
+  const running = await config("fb_running");
+  if (running && Date.now() - Date.parse(running.value) < 3 * 60e3) return { error: "lecture Apify déjà en cours" };
+  await setCfg("fb_running", nowIso());
+  try { return await fbRefresh(limit, trigger); }
+  finally { await delCfg("fb_running"); }
+}
+
+/** Lecture envoyée par la VM (POST /fb-report). */
+async function fbReport(b: any) {
+  const trigger = String(b.trigger ?? "slot");
+  const t = nowIso();
+  const posts: any[] = Array.isArray(b.posts) ? b.posts.slice(0, 200) : [];
+  let rows = posts.filter((p) => /^\d{5,}$/.test(String(p.id ?? ""))).map((p) => {
+    const text = String(p.text ?? "").slice(0, 2000);
+    const raw = [...(Array.isArray(p.links) ? p.links : []), text].join(" ");
+    const links = [...new Set((raw.match(/https?:\/\/(?:www\.)?ouik-serrechevalier\.ski\/+group\/ord_[A-Za-z0-9-]+/gi) ?? []).map((u) => cleanOuik(u)!))];
+    const when = p.posted_at && !Number.isNaN(Date.parse(p.posted_at)) ? new Date(p.posted_at).toISOString() : t;
+    return { id: `vm:${p.id}`, url: `${FB_GROUP}permalink/${p.id}/`, posted_at: when, text, ouik_links: links, dates: findDates(text), fetched_at: t };
+  });
+  if (rows.length) {
+    // une publication déjà lue par Apify (même lien) n'est pas ajoutée une seconde fois
+    const { data: ex } = await db.from("fb_posts").select("url").in("url", rows.map((r) => r.url));
+    const known = new Set((ex ?? []).map((r: any) => r.url));
+    rows = rows.filter((r) => !known.has(r.url));
+    if (rows.length) await db.from("fb_posts").upsert(rows, { onConflict: "id", ignoreDuplicates: true });
+  }
+  const links = rows.reduce((n, x) => n + x.ouik_links.length, 0);
+  const ok = !!b.ok;
+  await logRead({ source: "vm", trigger, ok, seen: +b.seen || 0, posts: rows.length, links, error: b.error ?? null });
+  if (ok) {
+    await setCfg("fb_last", JSON.stringify({ at: t, since: null, posts: rows.length, links, source: "vm" }));
+    await delCfg("fb_vm_paused");
+    await fbAlertClear(["vm_blocked", "vm_error", "stale"]);
+    if (rows.length) background(primeOrders());
+    return { ok: true, posts: rows.length, links };
+  }
+  // échec : pause de la VM (4 h si Facebook bloque, 2 h sinon), alerte, et Apify prend le relais sur un créneau
+  await setCfg("fb_vm_paused", new Date(Date.now() + (b.blocked ? 4 : 2) * 3600e3).toISOString());
+  await fbAlert(b.blocked ? "vm_blocked" : "vm_error",
+    b.blocked ? `Facebook bloque la lecture sans compte depuis la VM (${b.error}). Pause de 4 h, Apify prend le relais tant qu'il reste du crédit.`
+      : `La VM n'a pas pu lire le groupe Facebook (${b.error}). Pause de 2 h, Apify prend le relais tant qu'il reste du crédit.`);
+  let fallback = null;
+  if (trigger === "slot" && (await apifyCredit()).ok) {
+    fallback = "apify";
+    background(fbRefreshLocked("fallback").then(() => primeOrders()));
+  }
+  return { ok: false, paused: true, fallback };
+}
+
+async function fbRefresh(limit?: number, trigger = "slot") {
   const { data: t } = await db.from("app_config").select("value").eq("key", "apify_token").single();
   if (!t?.value) return { error: "clé Apify absente" };
   // On ne lit que les publications parues depuis la lecture précédente (+1 h de marge), 30 au plus :
@@ -456,7 +612,17 @@ async function fbRefresh(limit?: number) {
     `https://api.apify.com/v2/acts/apify~facebook-groups-scraper/run-sync-get-dataset-items?token=${t.value}&maxTotalChargeUsd=0.25&timeout=120`,
     { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) },
   );
-  if (!r.ok) return { error: `Apify ${r.status}` };
+  if (!r.ok) {
+    const detail = (await r.text().catch(() => "")).slice(0, 200);
+    // quota du plan gratuit dépassé : plus d'Apify jusqu'à la fin du cycle mensuel
+    if (r.status === 402 || r.status === 403 || /usage|limit|credit|exceed/i.test(detail)) {
+      let endAt: string | undefined;
+      try { endAt = (await (await fetch(`https://api.apify.com/v2/users/me/limits?token=${t.value}`, { signal: AbortSignal.timeout(6000) })).json()).data.monthlyUsageCycle.endAt; } catch { /* */ }
+      await apifyOut(endAt);
+    }
+    await logRead({ source: "apify", trigger, ok: false, error: `Apify ${r.status} ${detail}` });
+    return { error: `Apify ${r.status}` };
+  }
   const posts: any[] = await r.json();
   const rows = posts.filter((p) => p.id || p.url).map((p) => {
     const raw = JSON.stringify(p);
@@ -466,10 +632,18 @@ async function fbRefresh(limit?: number) {
     return { id: String(p.id ?? p.url), url: p.url ?? null, posted_at: p.time ?? null, text: text.slice(0, 2000),
       ouik_links: links, dates: findDates(text), fetched_at: new Date().toISOString() };
   });
-  if (rows.length) await db.from("fb_posts").upsert(rows, { onConflict: "id" });
+  // une publication déjà lue par la VM (même lien) n'est pas ajoutée une seconde fois
+  const urls = rows.map((x) => x.url).filter(Boolean);
+  const { data: ex } = urls.length ? await db.from("fb_posts").select("id, url").in("url", urls) : { data: [] };
+  const other = new Set((ex ?? []).filter((x: any) => String(x.id).startsWith("vm:")).map((x: any) => x.url));
+  const keep = rows.filter((x) => !other.has(x.url));
+  if (keep.length) await db.from("fb_posts").upsert(keep, { onConflict: "id" });
   await db.from("fb_posts").delete().lt("posted_at", new Date(Date.now() - 60 * 864e5).toISOString());
-  await db.from("app_config").upsert({ key: "fb_last", value: JSON.stringify({ at: new Date().toISOString(), since: limit ? null : since, posts: rows.length, links: rows.reduce((n, x) => n + x.ouik_links.length, 0) }), updated_at: new Date().toISOString() });
-  return { posts: rows.length, links: rows.reduce((n, x) => n + x.ouik_links.length, 0) };
+  const nLinks = keep.reduce((n, x) => n + x.ouik_links.length, 0);
+  await db.from("app_config").upsert({ key: "fb_last", value: JSON.stringify({ at: new Date().toISOString(), since: limit ? null : since, posts: keep.length, links: nLinks, source: "apify" }), updated_at: new Date().toISOString() });
+  await logRead({ source: "apify", trigger, ok: true, seen: posts.length, posts: keep.length, links: nLinks });
+  await fbAlertClear(["stale"]);
+  return { posts: keep.length, links: nLinks };
 }
 
 // créneaux pg_cron (en UTC, voir supabase/schema.sql). Créneaux « repères », toujours faits (heure de Paris) :
@@ -507,10 +681,11 @@ function isLodgingAd(text: string) {
 
 async function facebook(date: string, days: number): Promise<{ items: Item[]; consulted: Consulted; state: any }> {
   const since = new Date(Date.now() - 45 * 864e5).toISOString();
-  const [{ data }, last, skipped] = await Promise.all([
+  const [{ data }, last, skipped, alert] = await Promise.all([
     db.from("fb_posts").select("*").gte("posted_at", since).order("posted_at", { ascending: false }).limit(200),
     config("fb_last"),
     config("fb_skipped"),
+    config("fb_alert"),
   ]);
   const items: Item[] = [];
   for (const p of data ?? []) {
@@ -530,6 +705,8 @@ async function facebook(date: string, days: number): Promise<{ items: Item[]; co
     // état affiché dans l'appli : dernière lecture, lecture sautée, prochaine lecture
     state: {
       lastAt: info?.at ?? null, posts: info?.posts ?? null, links: info?.links ?? null,
+      source: info?.source ?? "apify", // qui a fait la dernière lecture : « vm » (VM du bureau) ou « apify »
+      alert: (() => { try { return alert ? JSON.parse(alert.value).text : null; } catch { return null; } })(),
       skippedAt: skipped && (!info?.at || skipped.value > info.at) ? skipped.value : null,
       next: fbNextSlot(),
       // messages pour la date exacte, et pour une date proche (± 3 jours), séparément
@@ -540,7 +717,7 @@ async function facebook(date: string, days: number): Promise<{ items: Item[]; co
     },
     consulted: { group: "Groupes à rejoindre", name: "Groupe Facebook « Ouik Serre Chevalier » (public, lu sans compte)", url: FB_GROUP,
       status: info ? "ok" : "pas encore lu", found: found.length,
-      detail: at ? `dernière lecture ${at} (jeu.-sam. : 7h, 13h, puis chaque heure de 17h à 22h ; autres jours : 12h et 17h)` : undefined },
+      detail: at ? `dernière lecture ${at} par ${info?.source === "vm" ? "la VM du bureau" : "Apify"} (jeu.-sam. : 7h, 13h, puis chaque heure de 17h à 22h ; autres jours : 12h et 17h)` : undefined },
   };
 }
 
@@ -927,6 +1104,7 @@ Deno.serve(async (req) => {
       const b = await req.json().catch(() => ({}));
       const sec = await config("cron_secret");
       if (!b.key || b.key !== sec?.value) return json({ error: "clé invalide" }, 403);
+      await fbWatchdog().catch((e) => console.error("surveillance facebook", e));
       // Lectures adaptées à l'activité : les créneaux « repères » (voir isAnchor) ont toujours lieu ;
       // les autres sont sautés si personne n'a cherché depuis 3 h et qu'aucun groupe surveillé ne skie dans les 3 jours.
       if (!b.force) {
@@ -943,9 +1121,41 @@ Deno.serve(async (req) => {
           }
         }
       }
-      const done = await fbRefresh(b.limit ? Math.min(30, Math.max(1, +b.limit)) : undefined);
-      background(primeOrders());
+      if (b.limit) { // essai plus large, toujours avec Apify
+        const done = await fbRefreshLocked("essai", Math.min(30, Math.max(1, +b.limit)));
+        background(primeOrders());
+        return json(done);
+      }
+      const done = await fbRead("slot", b.source === "vm" || b.source === "apify" ? b.source : undefined);
+      if (done.ran) background(primeOrders());
       return json(done);
+    }
+    if (req.method === "POST" && path === "/fb-report") {
+      // la VM envoie sa lecture du groupe Facebook (même clé que la surveillance)
+      const b = await req.json();
+      const { data: k } = await db.from("app_config").select("value").eq("key", "fb_key_sha256").single();
+      if (!b.key || (await sha256hex(String(b.key))) !== k?.value) return json({ error: "clé invalide" }, 403);
+      return json(await fbReport(b));
+    }
+    if (req.method === "POST" && path === "/admin-alerts") {
+      // l'administrateur reçoit les alertes de surveillance (clé de la VM demandée une fois, depuis l'appli)
+      const b = await req.json();
+      const { data: k } = await db.from("app_config").select("value").eq("key", "fb_key_sha256").single();
+      if (!b.key || (await sha256hex(String(b.key))) !== k?.value) return json({ error: "clé invalide" }, 403);
+      if (!b.sub?.endpoint) return json({ error: "abonnement manquant" }, 400);
+      await setCfg("admin_sub", JSON.stringify(b.sub));
+      await setupPush();
+      await webpush.sendNotification(b.sub, JSON.stringify({ title: "Alertes SerreCheap activées", body: "Tu seras prévenu si la lecture du groupe Facebook tombe en panne.", url: "https://ebarraud.github.io/OuikFinder/" }), { TTL: 3600 }).catch(() => null);
+      return json({ ok: true });
+    }
+    if (req.method === "GET" && path === "/fb-health") {
+      // état de la lecture Facebook (clé de la VM) : 30 dernières lectures, crédit Apify, VM
+      const key = url.searchParams.get("key") ?? "";
+      const { data: k } = await db.from("app_config").select("value").eq("key", "fb_key_sha256").single();
+      if (!key || (await sha256hex(key)) !== k?.value) return json({ error: "clé invalide" }, 403);
+      const [reads, vm, apify, alert, next] = await Promise.all([
+        db.from("fb_reads").select("*").order("at", { ascending: false }).limit(30), vmState(), apifyCredit(), config("fb_alert"), config("fb_next_source")]);
+      return json({ vm, apify, next: next?.value ?? "vm", alert: alert ? JSON.parse(alert.value) : null, reads: reads.data });
     }
     if (req.method === "POST" && path === "/watch-report") {
       const b = await req.json();

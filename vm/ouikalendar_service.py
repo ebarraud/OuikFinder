@@ -8,6 +8,9 @@ comme un visiteur (sans connexion), va au mois de ta date, ouvre chaque groupe a
 et renvoie ceux qui tombent sur tes jours : date, places, prix, capitaine et lien Ouik.
 
 Une seule lecture par mois toutes les 10 minutes au maximum (sinon cache).
+
+Depuis la v13, il lit aussi le groupe Facebook public « Ouik Serre Chevalier » sans compte, quand le relais
+le demande (fonction vm_take_fb), dans un fil à part pour ne pas retarder les recherches (voir facebook_reader.py).
 """
 
 import json
@@ -21,6 +24,8 @@ from datetime import date, timedelta
 from pathlib import Path
 
 from playwright.sync_api import sync_playwright
+
+import facebook_reader
 
 HERE = Path(__file__).resolve().parent
 
@@ -218,7 +223,7 @@ def search(day: date, days: int) -> tuple:
         for d in stay:
             for g in (_cache[d][1] if d in _cache else []):
                 items.append({**g, "permalink": SITE, "dates": [g["date"]]})
-    status = "ok (cache)" if cached else (f"ok v12 : {stats['vus']} groupe(s) dans le mois, {stats['jour']} sur tes jours, {stats['lus']} fiche(s) lue(s), {stats['liens']} lien(s)"
+    status = "ok (cache)" if cached else (f"ok v13 : {stats['vus']} groupe(s) dans le mois, {stats['jour']} sur tes jours, {stats['lus']} fiche(s) lue(s), {stats['liens']} lien(s)"
                                                    + (f" – problèmes : {'; '.join(stats['erreurs'][:3])}" if stats["erreurs"] else ""))
     return items, status
 
@@ -260,6 +265,48 @@ def watch_tick():
             log(f"surveillance {w['ski_date']} : {len(items)} groupe(s) ({status}) → {res}")
         except Exception as e:  # noqa: BLE001
             log("surveillance : erreur", w, e)
+
+
+# ---------- groupe Facebook (demandé par le relais) ----------
+_fb_running = threading.Event()
+
+
+def post_fb_report(req: dict, res: dict):
+    body = {"key": KEY, "trigger": req.get("trigger"), **res}
+    r = urllib.request.Request(
+        f"{SUPABASE}/functions/v1/search/fb-report",
+        data=json.dumps(body).encode("utf-8"),
+        headers={"Content-Type": "application/json", "apikey": ANON, "Authorization": f"Bearer {ANON}"},
+        method="POST",
+    )
+    with urllib.request.urlopen(r, timeout=120) as resp:
+        return json.loads(resp.read().decode("utf-8") or "{}")
+
+
+def _fb_run(req: dict):
+    try:
+        try:
+            res = facebook_reader.read_group(req.get("known") or [], req.get("since"), log)
+        except Exception as e:  # noqa: BLE001
+            res = {"ok": False, "blocked": False, "error": f"erreur : {e}", "seen": 0, "posts": [], "scrolls": 0}
+        try:
+            log("facebook : relais →", post_fb_report(req, res))
+        except Exception as e:  # noqa: BLE001
+            log("facebook : envoi au relais impossible :", e)
+    finally:
+        _fb_running.clear()
+
+
+def fb_tick():
+    """Lecture Facebook demandée par le relais ? (une seule à la fois, dans un fil à part)"""
+    if _fb_running.is_set():
+        return
+    req = rpc("vm_take_fb", {})
+    if not req:
+        return
+    _fb_running.set()
+    log(f"facebook : lecture demandée ({req.get('trigger')})")
+    threading.Thread(target=_fb_run, args=(req,), daemon=True).start()
 
 
 # ---------- signe de vie et garde-fou ----------
@@ -311,7 +358,7 @@ def process_jobs():
 
 def main():
     threading.Thread(target=heartbeat, daemon=True).start()
-    log("lecteur Ouikalendar v12 démarré, vérification des demandes toutes les", POLL_SECONDS, "s")
+    log("lecteur Ouikalendar v13 démarré (avec le groupe Facebook), vérification des demandes toutes les", POLL_SECONDS, "s")
     connected = False
     last_watch = 0.0
     while True:
@@ -325,6 +372,11 @@ def main():
                     log("surveillance : erreur", e)
                 busy()
             process_jobs()
+            try:
+                fb_tick()
+            except urllib.error.HTTPError as e:
+                if e.code != 404:  # 404 : relais pas encore à jour
+                    raise
             if not connected:
                 log("relais OK : connecté à Supabase")
                 connected = True

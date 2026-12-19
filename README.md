@@ -59,7 +59,7 @@ Relais Supabase – Edge Function « search » (projet ouik-serre-che)
    ├─ Grille Holiski (codée)
    ├─ Forum Skipass Serre Chevalier
    ├─ Recherche web Brave (secret BRAVE_API_KEY)
-   ├─ Groupe Facebook public, lu sans compte via Apify (pg_cron → table fb_posts)
+   ├─ Groupe Facebook public, lu sans compte par la VM et Apify à tour de rôle (pg_cron → table fb_posts)
    ├─ Liens partagés (table shared_links)
    ├─ Ouikalendar → dépose une demande dans vm_jobs et attend la VM (2 min max)
    └─ Notifications Web Push (clés VAPID dans app_config)
@@ -67,6 +67,7 @@ Relais Supabase – Edge Function « search » (projet ouik-serre-che)
           │  HTTPS sortant uniquement (aucun port ouvert, pas de tunnel)
 VM Windows du bureau – lecteur Ouikalendar (Python + Playwright/Chromium invisible)
    ├─ toutes les 4 s : vm_take_job → lit Ouikalendar → vm_finish_job
+   ├─ sur demande du relais : vm_take_fb → lit le groupe Facebook sans compte → POST /search/fb-report
    └─ toutes les 2 h (7h-22h) : vm_watch_dates → lit les dates surveillées → POST /search/watch-report
 ```
 
@@ -90,4 +91,4 @@ Le relais ne tourne que pendant une requête. La seule tâche périodique est ce
 
 Journal : `C:\OuikFinder\vm\service.log`. Détails et dépannage : [docs/technique.md](docs/technique.md#4-lecteur-ouikalendar-vm-windows).
 
-Le groupe Facebook public « Ouik Serre Chevalier » est **lu automatiquement, sans compte** (service Apify, plus souvent du jeudi au samedi). Pour un lien reçu ailleurs (WhatsApp, SMS, autre groupe), utilise « Partager » vers SerreCheap ou « Ajouter un groupe Ouik reçu par message ». Ces groupes sont **privés par défaut** (visibles seulement sur ton appareil) ; tu peux choisir de les montrer à tous.
+Le groupe Facebook public « Ouik Serre Chevalier » est **lu automatiquement, sans compte** (à tour de rôle par la VM du bureau et par le service Apify tant qu'il reste du crédit, plus souvent du jeudi au samedi). Pour un lien reçu ailleurs (WhatsApp, SMS, autre groupe), utilise « Partager » vers SerreCheap ou « Ajouter un groupe Ouik reçu par message ». Ces groupes sont **privés par défaut** (visibles seulement sur ton appareil) ; tu peux choisir de les montrer à tous.

@@ -241,3 +241,49 @@ grant execute on function public.vm_watch_dates(text) to anon;
 --     ('vapid_public',  '<clé publique VAPID>'),
 --     ('vapid_private', '<clé privée VAPID>');
 --   (clés VAPID : npx web-push generate-vapid-keys)
+
+-- ---------- Lecture du groupe Facebook par la VM (v13), en alternance avec Apify ----------
+-- Clés app_config utilisées :
+--   fb_vm_request   demande de lecture pour la VM ({"at","trigger"}), effacée quand la VM la prend
+--   fb_vm_taken     dernière demande prise par la VM (surveillance : demande jamais prise = VM arrêtée)
+--   fb_vm_paused    VM en pause jusqu'à cette date (Facebook l'a bloquée ou la page n'est plus lisible)
+--   fb_next_source  « vm » ou « apify » : source de la prochaine lecture (alternance)
+--   apify_out       crédit Apify épuisé jusqu'à cette date (fin du cycle mensuel)
+--   fb_alert        alerte en cours, affichée dans l'appli ({"kind","text","at"})
+--   fb_alert_sent_<type> dernier envoi d'une alerte de ce type (au plus une toutes les 12 h)
+--   admin_sub       abonnement aux notifications de l'administrateur (alertes de surveillance)
+create table if not exists public.fb_reads (
+  id        bigserial primary key,
+  at        timestamptz not null default now(),
+  source    text not null,          -- vm | apify
+  trigger   text,                   -- slot | search | fallback | essai
+  ok        boolean not null,
+  seen      int,                    -- publications vues (VM)
+  posts     int,                    -- nouvelles publications enregistrées
+  links     int,
+  error     text
+);
+alter table public.fb_reads enable row level security;
+revoke all on public.fb_reads from anon, authenticated;
+
+create or replace function public.vm_take_fb(p_key text)
+returns jsonb
+language plpgsql security definer set search_path to 'public', 'extensions' as $$
+declare r jsonb;
+begin
+  if encode(extensions.digest(p_key, 'sha256'), 'hex') is distinct from
+     (select value from app_config where key = 'fb_key_sha256') then
+    raise exception 'cle invalide';
+  end if;
+  delete from app_config where key = 'fb_vm_request' and updated_at > now() - interval '15 minutes' returning value::jsonb into r;
+  delete from app_config where key = 'fb_vm_request'; -- demande trop ancienne : abandonnée
+  if r is null then return null; end if;
+  insert into app_config(key, value, updated_at) values ('fb_vm_taken', now()::text, now())
+    on conflict (key) do update set value = excluded.value, updated_at = now();
+  return r || jsonb_build_object(
+    'since', (select max(posted_at) from fb_posts),
+    'known', coalesce((select jsonb_agg(m[1]) from fb_posts, regexp_match(url, '/(?:permalink|posts)/(\d+)') m
+                       where posted_at > now() - interval '4 days'), '[]'::jsonb));
+end $$;
+revoke all on function public.vm_take_fb(text) from public;
+grant execute on function public.vm_take_fb(text) to anon;
