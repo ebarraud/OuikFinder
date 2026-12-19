@@ -84,7 +84,9 @@ if (Test-Path $tmp) { Remove-Item $tmp -Recurse -Force }
 Expand-Archive $zip -DestinationPath $tmp -Force
 New-Item -ItemType Directory -Force -Path $Dest | Out-Null
 Copy-Item (Join-Path $tmp "OuikFinder-main\vm\*") $Dest -Recurse -Force
-Copy-Item $cfg (Join-Path $Dest "config.env") -Force
+# config.env : copie seulement si l'installeur est lance depuis un autre dossier que $Dest
+$cfgDest = Join-Path $Dest "config.env"
+if ((Resolve-Path $cfg).Path -ne [IO.Path]::GetFullPath($cfgDest)) { Copy-Item $cfg $cfgDest -Force }
 $lu = Select-String -Path (Join-Path $Dest "ouikalendar_service.py") -Pattern 'lecteur Ouikalendar (v\d+\w*)' | Select-Object -First 1
 $vlu = if ($lu) { $lu.Matches[0].Groups[1].Value } else { "?" }
 Ok "copies dans $Dest (lecteur $vlu)"
