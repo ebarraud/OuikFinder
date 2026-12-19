@@ -309,15 +309,17 @@
       return today ? `à ${h}` : `${d.toLocaleDateString("fr-FR", { weekday: "long" })} à ${h}`;
     };
     const parts = [];
-    if (f.lastAt) parts.push(`<b>Groupe Facebook lu ${ago(f.lastAt)}</b> (${f.posts ?? 0} nouvelle${f.posts > 1 ? "s" : ""} publication${f.posts > 1 ? "s" : ""})`);
+    const by = f.source === "vm" ? " par la VM du bureau" : f.source === "apify" ? " par Apify" : "";
+    if (f.lastAt) parts.push(`<b>Groupe Facebook lu ${ago(f.lastAt)}</b>${by} (${f.posts ?? 0} nouvelle${f.posts > 1 ? "s" : ""} publication${f.posts > 1 ? "s" : ""})`);
     else parts.push("<b>Groupe Facebook pas encore lu</b>");
     const n = (k, l) => `${k} message${k > 1 ? "s" : ""}${l ? ` (dont ${l} avec un lien Ouik)` : ""}`;
     parts.push(f.forDate ? `${n(f.forDate, f.forDateLinks)} pour ta date` : "aucun message pour ta date");
     if (f.skippedAt) parts.push(`lecture ${at(f.skippedAt)} sautée (personne ne cherchait)`);
     if (f.next) parts.push(`prochaine lecture ${at(f.next.at)}${f.next.always ? "" : " si quelqu'un cherche d'ici là"}`);
     const stale = !f.lastAt || Date.now() - Date.parse(f.lastAt) > 26 * 3600e3;
-    box.className = "fbstate" + (stale ? " warn" : "");
-    box.innerHTML = `<span>📘</span><span>${parts.join(" · ")}${stale ? " · la lecture semble en panne" : ""}.</span>`;
+    const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+    box.className = "fbstate" + (stale || f.alert ? " warn" : "");
+    box.innerHTML = `<span>📘</span><span>${parts.join(" · ")}${stale ? " · la lecture semble en panne" : ""}.${f.alert ? `<br>⚠️ ${esc(f.alert)}` : ""}</span>`;
     box.hidden = false;
   }
 
@@ -871,11 +873,34 @@
   if (qs.get("partage") === "ok") toast("Groupe Ouik ajouté : il apparaît dans la fiche de sa date.", "ok");
   if (qs.get("partage") === "erreur") toast(`Partage non enregistré : ${qs.get("msg") || "aucun lien Ouik trouvé"}.`);
 
+  // ---------- alertes de surveillance (administrateur) ----------
+  // Ouvrir l'appli une fois avec ?alertes=<clé de la VM> : un bouton active les notifications de panne de la lecture Facebook.
+  // (le bouton est nécessaire : l'iPhone n'autorise la demande de notifications qu'après un geste)
+  if (qs.get("alertes")) {
+    const key = qs.get("alertes");
+    history.replaceState(null, "", location.pathname);
+    const b = el("button", "opt-go", "🔔 Activer les alertes de surveillance Facebook");
+    b.type = "button";
+    b.style.cssText = "position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:50;padding:12px 18px;box-shadow:0 4px 16px rgba(0,0,0,.25)";
+    b.addEventListener("click", async () => {
+      b.disabled = true;
+      try {
+        const sub = await pushSub();
+        const r = await fetch(`${api}/admin-alerts`, { method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify({ key, sub: sub.toJSON() }) });
+        const jr = await r.json();
+        if (!r.ok) throw new Error(jr.error || `erreur ${r.status}`);
+        toast("Alertes activées : une notification de test arrive.", "ok");
+        b.remove();
+      } catch (e) { toast(`Alertes non activées : ${e.message}.`); b.disabled = false; }
+    });
+    document.body.append(b);
+  }
+
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
 
   // ---------- version ----------
   // Une seule source pour la dernière version publiée : version.json (mis à jour par deploy-web.sh).
-  const VERSION = "39", VERSION_DATE = "2026-12-15";
+  const VERSION = "40", VERSION_DATE = "2026-12-19";
   const vDate = (d) => new Date(d + "T12:00:00Z").toLocaleDateString("fr-FR", { day: "numeric", month: "short", timeZone: "UTC" });
   $("ver").textContent = `v${VERSION}`;
   $("ver").title = `Version ${VERSION} du ${vDate(VERSION_DATE)}`;
