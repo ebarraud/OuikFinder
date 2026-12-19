@@ -223,7 +223,7 @@ def search(day: date, days: int) -> tuple:
         for d in stay:
             for g in (_cache[d][1] if d in _cache else []):
                 items.append({**g, "permalink": SITE, "dates": [g["date"]]})
-    status = "ok (cache)" if cached else (f"ok v13 : {stats['vus']} groupe(s) dans le mois, {stats['jour']} sur tes jours, {stats['lus']} fiche(s) lue(s), {stats['liens']} lien(s)"
+    status = "ok (cache)" if cached else (f"ok v13b : {stats['vus']} groupe(s) dans le mois, {stats['jour']} sur tes jours, {stats['lus']} fiche(s) lue(s), {stats['liens']} lien(s)"
                                                    + (f" – problèmes : {'; '.join(stats['erreurs'][:3])}" if stats["erreurs"] else ""))
     return items, status
 
@@ -358,7 +358,7 @@ def process_jobs():
 
 def main():
     threading.Thread(target=heartbeat, daemon=True).start()
-    log("lecteur Ouikalendar v13 démarré (avec le groupe Facebook), vérification des demandes toutes les", POLL_SECONDS, "s")
+    log("lecteur Ouikalendar v13b démarré (avec le groupe Facebook), vérification des demandes toutes les", POLL_SECONDS, "s")
     connected = False
     last_watch = 0.0
     while True:

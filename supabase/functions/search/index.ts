@@ -583,11 +583,11 @@ async function fbReport(b: any) {
     if (rows.length) background(primeOrders());
     return { ok: true, posts: rows.length, links };
   }
-  // échec : pause de la VM (4 h si Facebook bloque, 2 h sinon), alerte, et Apify prend le relais sur un créneau
-  await setCfg("fb_vm_paused", new Date(Date.now() + (b.blocked ? 4 : 2) * 3600e3).toISOString());
+  // échec : pause de la VM d'1 h, alerte, et Apify prend le relais sur un créneau
+  await setCfg("fb_vm_paused", new Date(Date.now() + 55 * 60e3).toISOString());
   await fbAlert(b.blocked ? "vm_blocked" : "vm_error",
-    b.blocked ? `Facebook bloque la lecture sans compte depuis la VM (${b.error}). Pause de 4 h, Apify prend le relais tant qu'il reste du crédit.`
-      : `La VM n'a pas pu lire le groupe Facebook (${b.error}). Pause de 2 h, Apify prend le relais tant qu'il reste du crédit.`);
+    b.blocked ? `Facebook bloque la lecture sans compte depuis la VM (${b.error}). Pause de 55 min (nouvel essai au créneau suivant), Apify prend le relais tant qu'il reste du crédit.`
+      : `La VM n'a pas pu lire le groupe Facebook (${b.error}). Pause de 55 min, Apify prend le relais tant qu'il reste du crédit.`);
   let fallback = null;
   if (trigger === "slot" && (await apifyCredit()).ok) {
     fallback = "apify";

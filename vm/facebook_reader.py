@@ -13,12 +13,16 @@ import re
 import time
 from datetime import datetime, timedelta
 from urllib.parse import urlsplit
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from playwright.sync_api import sync_playwright
 
 GROUP_ID = "484792575772143"
 GROUP = f"https://www.facebook.com/groups/{GROUP_ID}/"
+# Profil de navigateur gardé entre les lectures, TOUJOURS sans compte : il garde les cookies de visiteur
+# (dont l'acceptation des cookies), pour que Facebook voie un visiteur habituel plutôt qu'un inconnu à chaque fois.
+PROFILE = Path(__file__).resolve().parent / "fb-profile"
 PARIS = ZoneInfo("Europe/Paris")
 MAX_SCROLLS = 30          # ≈ 90 publications un vendredi chargé
 MAX_SECONDS = 150         # une lecture ne dépasse jamais 2 min 30
@@ -125,9 +129,9 @@ def read_group(known_ids, since_iso, log=print):
     found, seen_ids, statuses = {}, set(), []
     res = {"ok": False, "blocked": False, "error": None, "seen": 0, "posts": [], "scrolls": 0}
     with sync_playwright() as p:
-        browser = p.chromium.launch(headless=True)
-        ctx = browser.new_context(locale="fr-FR", timezone_id="Europe/Paris", viewport={"width": 1350, "height": 1000})
-        page = ctx.new_page()
+        ctx = p.chromium.launch_persistent_context(str(PROFILE), headless=True, locale="fr-FR", timezone_id="Europe/Paris",
+                                                   viewport={"width": 1350, "height": 1000})
+        page = ctx.pages[0] if ctx.pages else ctx.new_page()
         page.route(re.compile(r"\.(png|jpe?g|gif|webp|mp4|woff2?|ttf|ico)(\?|$)", re.I), lambda r: r.abort())
         page.on("response", lambda r: statuses.append(r.status)
                 if r.status in (401, 403, 429) and (r.request.is_navigation_request() or "/api/graphql" in r.url)
@@ -136,6 +140,18 @@ def read_group(known_ids, since_iso, log=print):
             page.goto(GROUP + "?sorting_setting=CHRONOLOGICAL", wait_until="domcontentloaded", timeout=30000)
             page.wait_for_timeout(3500)
             _close_popups(page)
+            if _blocked(page, statuses):
+                # page de connexion : un seul nouvel essai, après une pause, par l'accueil puis l'adresse simple du groupe
+                log("facebook : page de connexion, nouvel essai dans 20 s")
+                statuses.clear()
+                page.wait_for_timeout(20000)
+                page.goto("https://www.facebook.com/", wait_until="domcontentloaded", timeout=30000)
+                page.wait_for_timeout(3000)
+                _close_popups(page)
+                statuses.clear()
+                page.goto(GROUP, wait_until="domcontentloaded", timeout=30000)
+                page.wait_for_timeout(3500)
+                _close_popups(page)
             reached_known = 0
             for i in range(MAX_SCROLLS + 1):
                 res["scrolls"] = i
@@ -182,7 +198,7 @@ def read_group(known_ids, since_iso, log=print):
         except Exception as e:  # noqa: BLE001
             res["error"] = f"erreur : {str(e)[:200]}"
         finally:
-            browser.close()
+            ctx.close()
     res["posts"] = list(found.values())
     log(f"facebook : {res['seen']} publication(s) vue(s), {len(res['posts'])} nouvelle(s), {res['scrolls']} défilement(s)"
         + (f" – {res['error']}" if res["error"] else ""))
