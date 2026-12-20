@@ -583,7 +583,7 @@ async function fbReport(b: any) {
     if (rows.length) background(primeOrders());
     return { ok: true, posts: rows.length, links };
   }
-  // échec : pause de la VM d'1 h, alerte, et Apify prend le relais sur un créneau
+  // échec : pause de la VM de 55 min, alerte, et Apify prend le relais sur un créneau
   await setCfg("fb_vm_paused", new Date(Date.now() + 55 * 60e3).toISOString());
   await fbAlert(b.blocked ? "vm_blocked" : "vm_error",
     b.blocked ? `Facebook bloque la lecture sans compte depuis la VM (${b.error}). Pause de 55 min (nouvel essai au créneau suivant), Apify prend le relais tant qu'il reste du crédit.`
