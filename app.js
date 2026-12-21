@@ -130,6 +130,7 @@
     $("ouikProgress").style.width = `${Math.min(95, (secs() / 60) * 100)}%`;
     $("heroStatus").textContent = `⏳ Meilleur prix provisoire · je cherche encore des groupes Ouik… ${secs()} s`;
   }
+  const ouikDnsMessage = "Ouikalendar est inaccessible. Les résultats des autres sources restent disponibles.";
   function ouikBar(mode, n = 0, status = "") {
     const bar = $("ouikBar"), go = $("ouikGo");
     clearInterval(ouik.timer); clearTimeout(ouik.hide);
@@ -139,7 +140,8 @@
     if (mode === "pending") { ouikTick(); ouik.timer = setInterval(ouikTick, 1000); return; }
     if (mode === "found") $("ouikText").textContent = `${n} groupe${n > 1 ? "s" : ""} Ouik trouvé${n > 1 ? "s" : ""} pour ta date`;
     if (mode === "none") $("ouikText").textContent = "Aucun groupe Ouik pour ta date pour l'instant";
-    if (mode === "err") $("ouikText").textContent = `Groupes Ouik non vérifiés : ${status || "pas de réponse"}`;
+    if (mode === "err") $("ouikText").textContent = status === ouikDnsMessage
+      ? ouikDnsMessage : `Groupes Ouik non vérifiés : ${status || "pas de réponse"}`;
     if (mode !== "found") ouik.hide = setTimeout(() => { bar.hidden = true; }, mode === "err" ? 10000 : 6000);
   }
   $("ouikGo").addEventListener("click", () => {
@@ -203,7 +205,9 @@
       j.options = [...(j.options || []), ...[...(v.options || []), ...(v.fbOptions || [])].filter((o) => !knownOpt.has(o.url) && knownOpt.add(o.url))].sort((a, b) => a.total - b.total);
       if (v.facebook) j.facebook = v.facebook;
       const c = (j.consulted || []).find((x) => /Ouikalendar/.test(x.name));
-      if (c) { c.status = v.status || "erreur"; c.found = (v.links || []).length; }
+      // Une panne DNS d’Ouikalendar n’invalide pas les résultats Facebook.
+      j.ouikDnsError = /ERR_NAME_NOT_RESOLVED/.test(v.status || "");
+      if (c) { c.status = j.ouikDnsError ? "Adresse introuvable (DNS)" : v.status || "erreur"; c.found = (v.links || []).length; }
       ouik.pending = false; ouik.done = /^ok/.test(v.status || "");
       // « N groupes trouvés » ne compte que les nouveaux groupes de ta date où il reste de la place pour toi
       const usable = [...okNew, ...fbNew].filter(joinable);
@@ -216,7 +220,7 @@
         $("heroNew").hidden = false;
         const h = $("hero"); h.classList.remove("flash"); void h.offsetWidth; h.classList.add("flash");
       }
-      ouikBar(!ouik.done ? "err" : n ? "found" : "none", n, v.status);
+      ouikBar(!ouik.done ? "err" : n ? "found" : "none", n, j.ouikDnsError ? ouikDnsMessage : v.status);
     } catch (err) {
       stopLoading();
       if (ouik.pending && id === searchId) { ouik.pending = false; ouikBar("err", 0, "erreur d'affichage"); } // le compteur ne tourne plus dans le vide
@@ -382,7 +386,8 @@
     // meilleur prix disponible maintenant
     const period = days > 1 ? `du ${fr(date, { day: "numeric", month: "short" })} au ${fr(addDays(date, days - 1), { day: "numeric", month: "short" })}` : `le ${longDate(date)}`;
     const hs = $("heroStatus");
-    hs.hidden = !ouik.pending && !ouik.done;
+    hs.hidden = !ouik.pending && !ouik.done && !j.ouikDnsError;
+    if (j.ouikDnsError) hs.textContent = "Résultats partiels · Ouikalendar inaccessible";
     hs.className = "hero-status" + (ouik.done ? " ok" : "");
     if (ouik.pending) ouikTick(); else if (ouik.done) hs.textContent = "✓ Meilleur prix confirmé · groupes Ouik vérifiés";
     $("heroKicker").textContent = `Disponible tout de suite ${period}${skiers > 1 ? ` · ${skiers} skieurs` : ""}`;
@@ -479,7 +484,9 @@
       box.replaceChildren(el("div", "skel", "Groupes Ouik en cours de lecture…"));
     } else if (!links.length) {
       const e = el("div", "empty");
-      e.append(el("p", "", "Aucun groupe ouvert trouvé pour ces dates pour l'instant. Les groupes apparaissent souvent quelques jours avant : relance la recherche plus tard, ou lance le tien."));
+      e.append(el("p", "", j.ouikDnsError
+        ? "Aucun groupe trouvé dans les sources disponibles. Ouikalendar n’a pas pu être consulté."
+        : "Aucun groupe ouvert trouvé pour ces dates pour l'instant. Les groupes apparaissent souvent quelques jours avant : relance la recherche plus tard, ou lance le tien."));
       const row = el("div", "row");
       const a1 = el("a", "", "Créer mon groupe sur Ouik"); a1.href = "https://www.ouik-serrechevalier.ski/organize"; a1.target = "_blank"; a1.rel = "noopener";
       const a2 = el("a", "", "Voir Ouikalendar"); a2.href = "https://www.ouikalendar.fr/"; a2.target = "_blank"; a2.rel = "noopener";
@@ -545,7 +552,9 @@
         d.append(...other);
         more.push(d);
       }
-      if (!main.length && !ouik.pending) main.push(el("p", "hint", "Aucun groupe Ouik pour ta date pour l'instant."));
+      if (!main.length && !ouik.pending) main.push(el("p", "hint", j.ouikDnsError
+        ? "Aucun groupe trouvé pour ta date dans les sources disponibles."
+        : "Aucun groupe Ouik pour ta date pour l'instant."));
       box.replaceChildren(...(ouik.pending ? [el("div", "skel", "Groupes Ouik en cours de lecture…")] : []), ...main, ...more);
       $("linkCount").textContent = main.length;
     }
@@ -900,7 +909,7 @@
 
   // ---------- version ----------
   // Une seule source pour la dernière version publiée : version.json (mis à jour par deploy-web.sh).
-  const VERSION = "40", VERSION_DATE = "2026-12-19";
+  const VERSION = "41", VERSION_DATE = "2026-12-21";
   const vDate = (d) => new Date(d + "T12:00:00Z").toLocaleDateString("fr-FR", { day: "numeric", month: "short", timeZone: "UTC" });
   $("ver").textContent = `v${VERSION}`;
   $("ver").title = `Version ${VERSION} du ${vDate(VERSION_DATE)}`;
