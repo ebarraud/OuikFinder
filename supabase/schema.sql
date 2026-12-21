@@ -16,7 +16,7 @@ create extension if not exists pgcrypto with schema extensions;
 --   vm_seen        dernier passage de la VM (mis à jour à chaque vm_take_job, toutes les ~4 s)
 --   vapid_public   clé publique VAPID des notifications (la même est dans web/config.js)
 --   vapid_private  clé privée VAPID (ne JAMAIS la mettre dans le dépôt)
---   apify_token    clé API Apify (lecture du groupe Facebook)
+--   apify_token    jeton du compte 1. Le compte 2 utilise le secret Edge Function APIFY_TOKEN_2.
 --   anon_key       clé publique Supabase, utilisée par la planification pg_cron
 --   cron_secret    secret partagé entre pg_cron et la route /search/fb-refresh
 --   fb_last        date et résultat de la dernière lecture Facebook
@@ -81,7 +81,7 @@ create table if not exists public.watches (
 );
 alter table public.watches enable row level security;
 
--- Publications du groupe Facebook public « Ouik Serre Chevalier » (lues sans compte via Apify) ----
+-- Publications du groupe Facebook public lues par la VM ou Apify
 create table if not exists public.fb_posts (
   id          text primary key,
   url         text,
@@ -248,14 +248,17 @@ grant execute on function public.vm_watch_dates(text) to anon;
 --   fb_vm_taken     dernière demande prise par la VM (surveillance : demande jamais prise = VM arrêtée)
 --   fb_vm_paused    VM en pause jusqu'à cette date (Facebook l'a bloquée ou la page n'est plus lisible)
 --   fb_next_source  « vm » ou « apify » : source de la prochaine lecture (alternance)
---   apify_out       crédit Apify épuisé jusqu'à cette date (fin du cycle mensuel)
+--   fb_next_apify   compte à essayer en priorité (« 1 » ou « 2 »)
+--   apify_out       échéance de la pause du compte 1
+--   apify_out_2     échéance de la pause du compte 2
+--   fb_running      identifiant du verrou Apify, périmé après 4 min selon updated_at
 --   fb_alert        alerte en cours, affichée dans l'appli ({"kind","text","at"})
 --   fb_alert_sent_<type> dernier envoi d'une alerte de ce type (au plus une toutes les 12 h)
 --   admin_sub       abonnement aux notifications de l'administrateur (alertes de surveillance)
 create table if not exists public.fb_reads (
   id        bigserial primary key,
   at        timestamptz not null default now(),
-  source    text not null,          -- vm | apify
+  source    text not null,          -- vm | apify1 | apify2 | aucune | apify (avant v44)
   trigger   text,                   -- slot | search | fallback | essai
   ok        boolean not null,
   seen      int,                    -- publications vues (VM)

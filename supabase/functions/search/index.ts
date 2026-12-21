@@ -447,28 +447,42 @@ async function logRead(r: { source: string; trigger: string; ok: boolean; seen?:
   await db.from("fb_reads").delete().lt("at", new Date(Date.now() - 60 * 864e5).toISOString());
 }
 
-/** Crédit Apify restant (API « limits » du compte, gratuite). Marge de 0,30 $ : une lecture coûte 0,25 $ au plus. */
-async function apifyCredit(): Promise<{ ok: boolean; usage?: number; max?: number; endAt?: string }> {
-  const [t, out] = await Promise.all([config("apify_token"), config("apify_out")]);
-  if (!t?.value) return { ok: false };
-  if (isFuture(out)) return { ok: false, endAt: out!.value };
-  try {
-    const r = await fetch(`https://api.apify.com/v2/users/me/limits?token=${t.value}`, { signal: AbortSignal.timeout(6000) });
-    if (!r.ok) return { ok: true }; // inconnu : on essaie, une erreur de quota sera vue à la lecture
-    const d = (await r.json()).data;
-    const usage = +d.current.monthlyUsageUsd, max = +d.limits.maxMonthlyUsageUsd, endAt = d.monthlyUsageCycle?.endAt;
-    if (usage >= max - 0.3) { await apifyOut(endAt); return { ok: false, usage, max, endAt }; }
-    return { ok: true, usage, max, endAt };
-  } catch { return { ok: true }; }
+// SerreCheap • deux comptes autorisés, chacun avec son propre cycle de crédit.
+type ApifyId = 1 | 2;
+type Credit = { ok: boolean; usage?: number; max?: number; endAt?: string; why?: string };
+const outKey = (id: ApifyId) => id === 1 ? "apify_out" : "apify_out_2";
+async function apifyKey(id: ApifyId): Promise<string> {
+  const key = id === 1 ? (await config("apify_token"))?.value : Deno.env.get("APIFY_TOKEN_2");
+  return (key || "").trim();
 }
-async function apifyOut(endAt?: string) {
-  const until = endAt && Date.parse(endAt) > Date.now() ? endAt : new Date(Date.now() + 3 * 864e5).toISOString();
-  const was = await config("apify_out");
-  await setCfg("apify_out", until);
-  if (!isFuture(was)) {
-    const d = new Date(until).toLocaleDateString("fr-FR", { timeZone: "Europe/Paris", weekday: "long", day: "numeric", month: "long" });
-    await fbAlert("apify_out", `Crédit Apify épuisé jusqu'au ${d} : la VM lit seule le groupe Facebook.`, false);
-  }
+async function apifyCredit(id: ApifyId, token: string): Promise<Credit> {
+  if (!token) return { ok: false, why: "absent" };
+  const out = await config(outKey(id));
+  if (isFuture(out)) return { ok: false, endAt: out!.value, why: "budget" };
+  try {
+    const r = await fetch("https://api.apify.com/v2/users/me/limits", {
+      headers: { Authorization: "Bearer " + token }, signal: AbortSignal.timeout(6000),
+    });
+    if (!r.ok) return { ok: false, why: "HTTP " + r.status };
+    const d = (await r.json()).data;
+    const usage = d?.current?.monthlyUsageUsd, max = d?.limits?.maxMonthlyUsageUsd;
+    const endAt = d?.monthlyUsageCycle?.endAt;
+    if (!Number.isFinite(usage) || usage < 0 || !Number.isFinite(max) || max <= 0)
+      return { ok: false, why: "budget inconnu" };
+    if (usage >= Math.min(max, 5) - 0.30) return { ok: false, why: "budget", usage, max, endAt };
+    return { ok: true, usage, max, endAt };
+  } catch { return { ok: false, why: "contrôle impossible" }; }
+}
+async function apifyOut(id: ApifyId, endAt?: string) {
+  const until = endAt && Date.parse(endAt) > Date.now() ? endAt : new Date(Date.now() + 3600e3).toISOString();
+  await setCfg(outKey(id), until);
+  const d = new Date(until).toLocaleString("fr-FR", { timeZone: "Europe/Paris" });
+  await fbAlert(outKey(id), "Apify " + id + " en pause (budget). Nouveau contrôle le " + d + ".", false);
+}
+async function apifyHealth() {
+  const [a, b, next] = await Promise.all([apifyKey(1), apifyKey(2), config("fb_next_apify")]);
+  const [one, two] = await Promise.all([apifyCredit(1, a), apifyCredit(2, b)]);
+  return { one, two, nextAccount: next?.value === "2" ? 2 : 1 };
 }
 
 async function vmState(): Promise<{ ok: boolean; why?: string }> {
@@ -516,23 +530,21 @@ async function fbWatchdog() {
 /** Une lecture du groupe : choisit la source (alternance), dépose la demande pour la VM ou lit avec Apify. */
 async function fbRead(trigger: "slot" | "search", force?: "vm" | "apify"): Promise<{ source: string; ran: boolean; result?: any }> {
   await setCfg("fb_last_try", nowIso());
-  const [vm, apify, next] = await Promise.all([vmState(), apifyCredit(), config("fb_next_source")]);
-  let src: "vm" | "apify" | "none" = force ?? (next?.value === "apify" ? "apify" : "vm");
-  if (!force) {
-    if (src === "vm" && !vm.ok) src = "apify";
-    if (src === "apify" && !apify.ok) src = vm.ok ? "vm" : "none";
+  const [vm, next] = await Promise.all([vmState(), config("fb_next_source")]);
+  if (force !== "vm" && (force === "apify" || next?.value === "apify" || !vm.ok)) {
+    const result = await fbRefreshLocked(trigger);
+    if (!("unavailable" in result)) {
+      if ("busy" in result) return { source: "none", ran: false, result };
+      return { source: "apify", ran: true, result };
+    }
+    if (!vm.ok || force === "apify") {
+      await logRead({ source: "aucune", trigger, ok: false, error: "Aucun compte disponible" });
+      return { source: "none", ran: false, result };
+    }
   }
-  if (src === "none") {
-    await logRead({ source: "aucune", trigger, ok: false, error: `${vm.why} ; crédit Apify épuisé` });
-    return { source: "none", ran: false };
-  }
-  await setCfg("fb_next_source", src === "vm" ? "apify" : "vm");
-  if (src === "vm") {
-    await setCfg("fb_vm_request", JSON.stringify({ at: nowIso(), trigger }));
-    return { source: "vm", ran: false }; // la VM répondra sur /fb-report d'ici une à deux minutes
-  }
-  const result = await fbRefreshLocked(trigger);
-  return { source: "apify", ran: true, result };
+  await setCfg("fb_next_source", "apify");
+  await setCfg("fb_vm_request", JSON.stringify({ at: nowIso(), trigger }));
+  return { source: "vm", ran: false };
 }
 
 // lecture à la demande (pendant une recherche) : au plus une toutes les 20 min, quelle que soit la source
@@ -545,13 +557,48 @@ async function fbRefreshIfStale(): Promise<{ ran: boolean; result?: any }> {
   return { ran: r.ran, result: r.result };
 }
 
-// Apify : jamais deux lectures en même temps (verrou fb_running)
+// Un seul appel Apify en cours, même si deux requêtes arrivent ensemble.
+// La clé primaire de app_config garantit une réservation atomique.
 async function fbRefreshLocked(trigger: string, limit?: number) {
-  const running = await config("fb_running");
-  if (running && Date.now() - Date.parse(running.value) < 3 * 60e3) return { error: "lecture Apify déjà en cours" };
-  await setCfg("fb_running", nowIso());
-  try { return await fbRefresh(limit, trigger); }
-  finally { await delCfg("fb_running"); }
+  const lock = crypto.randomUUID();
+  await db.from("app_config").delete().eq("key", "fb_running")
+    .lt("updated_at", new Date(Date.now() - 4 * 60e3).toISOString());
+  const { error } = await db.from("app_config").insert({ key: "fb_running", value: lock, updated_at: nowIso() });
+  if (error) return { busy: true, error: "Réservation Apify indisponible" };
+  try {
+    const second = (await config("fb_next_apify"))?.value === "2";
+    const order: ApifyId[] = second ? [2, 1] : [1, 2];
+    for (const id of order) {
+      const token = await apifyKey(id);
+      if (!token) continue;
+      const credit = await apifyCredit(id, token);
+      const source = "apify" + id;
+      if (!credit.ok) {
+        if (credit.why === "budget") {
+          if (credit.usage !== undefined) await apifyOut(id, credit.endAt);
+        } else {
+          await logRead({ source, trigger, ok: false, error: "Crédit : " + credit.why });
+          await fbAlert("apify_check_" + id, "Apify " + id + " : " + credit.why, false);
+        }
+        continue;
+      }
+      const saved = await setCfg("fb_next_apify", id === 1 ? "2" : "1");
+      if (saved.error) return { unavailable: true, error: "Rotation indisponible" };
+      if (trigger !== "essai") await setCfg("fb_next_source", "vm");
+      try {
+        const result = await fbRefresh(id, token, credit.endAt, limit, trigger);
+        if ("rejected" in result) continue;
+        return { ...result, account: id };
+      } catch {
+        // Si un lancement a pu être facturé, ne pas lancer de deuxième exécution.
+        await logRead({ source, trigger, ok: false, error: "Lecture interrompue" });
+        return { account: id, error: "Lecture interrompue" };
+      }
+    }
+    return { unavailable: true, error: "Aucun compte disponible" };
+  } finally {
+    await db.from("app_config").delete().eq("key", "fb_running").eq("value", lock);
+  }
 }
 
 /** Lecture envoyée par la VM (POST /fb-report). */
@@ -589,16 +636,15 @@ async function fbReport(b: any) {
     b.blocked ? `Facebook bloque la lecture sans compte depuis la VM (${b.error}). Pause de 55 min (nouvel essai au créneau suivant), Apify prend le relais tant qu'il reste du crédit.`
       : `La VM n'a pas pu lire le groupe Facebook (${b.error}). Pause de 55 min, Apify prend le relais tant qu'il reste du crédit.`);
   let fallback = null;
-  if (trigger === "slot" && (await apifyCredit()).ok) {
+  if (trigger === "slot") {
     fallback = "apify";
     background(fbRefreshLocked("fallback").then(() => primeOrders()));
   }
   return { ok: false, paused: true, fallback };
 }
 
-async function fbRefresh(limit?: number, trigger = "slot") {
-  const { data: t } = await db.from("app_config").select("value").eq("key", "apify_token").single();
-  if (!t?.value) return { error: "clé Apify absente" };
+async function fbRefresh(id: ApifyId, token: string, endAt: string | undefined, limit?: number, trigger = "slot") {
+  const source = "apify" + id;
   // On ne lit que les publications parues depuis la lecture précédente (+1 h de marge), 30 au plus :
   // aucune n'est ratée, et on ne paie que les nouvelles (≈ 0,007 $ par publication).
   // repère : la publication la plus récente déjà lue (le filtre accepte une date-heure précise : rien n'est payé deux fois)
@@ -609,19 +655,17 @@ async function fbRefresh(limit?: number, trigger = "slot") {
   const input: any = { startUrls: [{ url: FB_GROUP }], viewOption: "CHRONOLOGICAL" };
   if (limit) input.resultsLimit = limit; else { input.resultsLimit = 30; input.onlyPostsNewerThan = since; }
   const r = await fetch(
-    `https://api.apify.com/v2/acts/apify~facebook-groups-scraper/run-sync-get-dataset-items?token=${t.value}&maxTotalChargeUsd=0.25&timeout=120`,
-    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) },
+    "https://api.apify.com/v2/acts/apify~facebook-groups-scraper/run-sync-get-dataset-items?maxTotalChargeUsd=0.25&timeout=120",
+    { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+      body: JSON.stringify(input), signal: AbortSignal.timeout(125000) },
   );
   if (!r.ok) {
-    const detail = (await r.text().catch(() => "")).slice(0, 200);
-    // quota du plan gratuit dépassé : plus d'Apify jusqu'à la fin du cycle mensuel
-    if (r.status === 402 || r.status === 403 || /usage|limit|credit|exceed/i.test(detail)) {
-      let endAt: string | undefined;
-      try { endAt = (await (await fetch(`https://api.apify.com/v2/users/me/limits?token=${t.value}`, { signal: AbortSignal.timeout(6000) })).json()).data.monthlyUsageCycle.endAt; } catch { /* */ }
-      await apifyOut(endAt);
-    }
-    await logRead({ source: "apify", trigger, ok: false, error: `Apify ${r.status} ${detail}` });
-    return { error: `Apify ${r.status}` };
+    const error = "Apify " + id + " HTTP " + r.status;
+    await logRead({ source, trigger, ok: false, error });
+    if (r.status === 402) await apifyOut(id, endAt);
+    else await fbAlert("apify_run_" + id, error, false);
+    if (r.status === 401 || r.status === 402 || r.status === 403) return { rejected: true, error };
+    return { error };
   }
   const posts: any[] = await r.json();
   const rows = posts.filter((p) => p.id || p.url).map((p) => {
@@ -641,7 +685,7 @@ async function fbRefresh(limit?: number, trigger = "slot") {
   await db.from("fb_posts").delete().lt("posted_at", new Date(Date.now() - 60 * 864e5).toISOString());
   const nLinks = keep.reduce((n, x) => n + x.ouik_links.length, 0);
   await db.from("app_config").upsert({ key: "fb_last", value: JSON.stringify({ at: new Date().toISOString(), since: limit ? null : since, posts: keep.length, links: nLinks, source: "apify" }), updated_at: new Date().toISOString() });
-  await logRead({ source: "apify", trigger, ok: true, seen: posts.length, posts: keep.length, links: nLinks });
+  await logRead({ source, trigger, ok: true, seen: posts.length, posts: keep.length, links: nLinks });
   await fbAlertClear(["stale"]);
   return { posts: keep.length, links: nLinks };
 }
@@ -1099,6 +1143,14 @@ Deno.serve(async (req) => {
       await db.from("watches").update({ active: false }).eq("endpoint", String(b.endpoint ?? "")).eq("ouik_link", cleanOuik(b.ouikLink) ?? "");
       return json({ ok: true });
     }
+    // Contrôle des crédits pour la tâche planifiée. Aucun lancement, même en cas d'erreur.
+    if (req.method === "POST" && path === "/fb-credits") {
+      const b = await req.json().catch(() => ({}));
+      const sec = await config("cron_secret");
+      if (!b?.key || b.key !== sec?.value) return json({ error: "clé invalide" }, 403);
+      const [accounts, next, vm] = await Promise.all([apifyHealth(), config("fb_next_source"), vmState()]);
+      return json({ accounts, vm, next: next?.value ?? "vm" });
+    }
     if (req.method === "POST" && path === "/fb-refresh") {
       // appelé par pg_cron (clé cron_secret) ; ?limit= pour un essai plus large
       const b = await req.json().catch(() => ({}));
@@ -1154,8 +1206,8 @@ Deno.serve(async (req) => {
       const { data: k } = await db.from("app_config").select("value").eq("key", "fb_key_sha256").single();
       if (!key || (await sha256hex(key)) !== k?.value) return json({ error: "clé invalide" }, 403);
       const [reads, vm, apify, alert, next] = await Promise.all([
-        db.from("fb_reads").select("*").order("at", { ascending: false }).limit(30), vmState(), apifyCredit(), config("fb_alert"), config("fb_next_source")]);
-      return json({ vm, apify, next: next?.value ?? "vm", alert: alert ? JSON.parse(alert.value) : null, reads: reads.data });
+        db.from("fb_reads").select("*").order("at", { ascending: false }).limit(30), vmState(), apifyHealth(), config("fb_alert"), config("fb_next_source")]);
+      return json({ vm, apify: apify.one, apifyAccounts: apify, next: next?.value ?? "vm", alert: alert ? JSON.parse(alert.value) : null, reads: reads.data });
     }
     if (req.method === "POST" && path === "/watch-report") {
       const b = await req.json();

@@ -5,6 +5,7 @@ Appli web installable (PWA) qui trouve **le forfait de ski le moins cher à Serr
 **Appli : https://ebarraud.github.io/OuikFinder/**
 
 - Documentation technique détaillée : [docs/technique.md](docs/technique.md)
+- [Rotation Facebook et contrôle des crédits Apify](docs/technique.md#rotation-facebook-et-crédits-apify)
 - Schéma de la base : [supabase/schema.sql](supabase/schema.sql)
 
 ---
@@ -59,7 +60,7 @@ Relais Supabase – Edge Function « search » (projet ouik-serre-che)
    ├─ Grille Holiski (codée)
    ├─ Forum Skipass Serre Chevalier
    ├─ Recherche web Brave (secret BRAVE_API_KEY)
-   ├─ Groupe Facebook public, lu sans compte par la VM et Apify à tour de rôle (pg_cron → table fb_posts)
+   ├─ Groupe Facebook public, lu à tour de rôle par la VM et Apify (un ou deux comptes)
    ├─ Liens partagés (table shared_links)
    ├─ Ouikalendar → dépose une demande dans vm_jobs et attend la VM (2 min max)
    └─ Notifications Web Push (clés VAPID dans app_config)
@@ -71,7 +72,15 @@ VM Windows du bureau – lecteur Ouikalendar (Python + Playwright/Chromium invis
    └─ toutes les 2 h (7h-22h) : vm_watch_dates → lit les dates surveillées → POST /search/watch-report
 ```
 
-Le relais ne tourne que pendant une requête. La seule tâche périodique est celle de la VM.
+Le relais traite les requêtes de l’appli, de la VM et du planificateur `pg_cron`. Ce dernier déclenche aussi des lectures Facebook quand l’appli est fermée.
+
+### Lecture Facebook avec le relais v44
+
+Quand les deux comptes sont disponibles, le cycle habituel est **VM → Apify 1 → VM → Apify 2**. Si un compte manque de crédit, le relais poursuit avec l’autre. Si les deux sont indisponibles, seule la VM peut lire le groupe. La fréquence des lectures reste inchangée.
+
+La première clé reste dans `app_config` sous `apify_token`. La seconde est facultative et se configure dans les secrets Supabase sous `APIFY_TOKEN_2`. Pour plusieurs comptes personnels, il faut [l’accord d’Apify (§ 4.3)](https://docs.apify.com/legal/general-terms-and-conditions). Ne jamais publier les clés.
+
+La version 44 concerne uniquement la fonction Supabase `search`. L’appli v40 continue d’afficher « Apify ». Le [journal des lectures](docs/technique.md#journal-des-lectures) distingue les deux comptes.
 
 ## Dossiers
 
@@ -86,9 +95,9 @@ Le relais ne tourne que pendant une requête. La seule tâche périodique est ce
 ## Installer / mettre à jour le lecteur sur la VM
 
 1. Mets `install.bat` et ton `config.env` (modèle : `vm/config.env.example`) dans un même dossier sur la VM.
-2. Double-clic sur `install.bat`, accepte la demande d'administrateur. Il télécharge toujours la dernière version de l'installeur depuis GitHub et affiche sa version (actuelle : **v11b – 30/11/2026 09h15**).
+2. Double-clic sur `install.bat`, accepte la demande d'administrateur. Il télécharge toujours la dernière version de l'installeur depuis GitHub et affiche sa version (actuelle : **v13b – 19/12/2026**).
 3. Il installe Python 3.12, Playwright et Chromium, copie le module dans `C:\OuikFinder\vm`, crée la tâche planifiée « OuikFinder » au démarrage (demande ton mot de passe Windows), lance le service et attend « relais OK ».
 
 Journal : `C:\OuikFinder\vm\service.log`. Détails et dépannage : [docs/technique.md](docs/technique.md#4-lecteur-ouikalendar-vm-windows).
 
-Le groupe Facebook public « Ouik Serre Chevalier » est **lu automatiquement, sans compte** (à tour de rôle par la VM du bureau et par le service Apify tant qu'il reste du crédit, plus souvent du jeudi au samedi). Pour un lien reçu ailleurs (WhatsApp, SMS, autre groupe), utilise « Partager » vers SerreCheap ou « Ajouter un groupe Ouik reçu par message ». Ces groupes sont **privés par défaut** (visibles seulement sur ton appareil) ; tu peux choisir de les montrer à tous.
+Pour un lien reçu ailleurs (WhatsApp, SMS, autre groupe), utilise « Partager » vers SerreCheap ou « Ajouter un groupe Ouik reçu par message ». Ces groupes sont **privés par défaut** (visibles seulement sur ton appareil) ; tu peux choisir de les montrer à tous.

@@ -74,7 +74,7 @@ Fichiers dans `web/` (aucune compilation, JavaScript natif).
 
 Code : `supabase/functions/search/index.ts` (Deno/TypeScript). Dépendances : `npm:@supabase/supabase-js@2`, `npm:web-push@3.6.7`.
 
-**Mode de déploiement** : la fonction déployée sur Supabase ne contient qu'une ligne qui importe ce fichier depuis GitHub **à un commit précis** (voir §8). Le code qui tourne est donc exactement celui du commit indiqué dans la fonction déployée.
+La **v44** de `search` contient directement le [fichier TypeScript](../supabase/functions/search/index.ts). Supabase vérifie le JWT. La version de la fonction est indépendante de celles de la PWA et du lecteur Windows.
 
 ### Routes
 
@@ -91,6 +91,10 @@ Toutes les routes demandent les en-têtes `Authorization: Bearer <anonKey>` et `
 | `POST /search/watch` | `{sub, date, days, skiers, holiskiPass, ouikLink, captain}` | `{ok, id, pushed}` ; crée/réactive la surveillance (unique par navigateur + groupe) et envoie « Surveillance activée » |
 | `POST /search/unwatch` | `{endpoint, ouikLink}` | `{ok}` ; `active = false` |
 | `POST /search/watch-report` | `{key, date, items}` (appelé par la VM ; `key` = clé de la VM, vérifiée par sha256) | `{watches, sent}` |
+| `POST /search/fb-refresh` | `{key}` avec `cron_secret` | Déclenche une lecture ou signale un créneau sauté. Peut consommer du crédit. |
+| `POST /search/fb-credits` | `{key}` avec `cron_secret` | `{accounts, vm, next}` sans lancer de collecte ni modifier la rotation. |
+| `POST /search/fb-report` | Clé de la VM, résultat et publications | Enregistre le résultat de la VM et gère le remplacement en cas d’échec. |
+| `GET /search/fb-health` | Paramètre `key` de la VM | État, alerte, 30 dernières lectures et crédits. `apify` décrit le compte 1 pour compatibilité. `apifyAccounts` décrit les deux comptes. |
 
 ### Format de `GET /search`
 
@@ -128,8 +132,9 @@ Fichiers dans `vm/`.
 | Fichier | Rôle |
 |---|---|
 | `install.bat` | Demande les droits administrateur, télécharge la **dernière** version de `install.ps1` via l'API GitHub (pas de cache), la lance. |
-| `install.ps1` | Installeur en 8 étapes, affiche sa version (`$Version`, actuelle : **v11b – 30/11/2026 09h15**). |
+| `install.ps1` | Installeur en 8 étapes, affiche sa version (`$Version`, actuelle : **v13b – 19/12/2026**). |
 | `ouikalendar_service.py` | Le lecteur (boucle infinie). |
+| `facebook_reader.py` | Lit le groupe public sur demande du relais. Le navigateur conserve un profil visiteur dans `vm/fb-profile`. |
 | `start.bat` | Lancé par la tâche planifiée : relance le lecteur 30 s après un arrêt, sortie dans `service.log`. |
 | `config.env.example` | Modèle de `config.env` (`OUIKFINDER_KEY`, `OUIKFINDER_ANON_KEY`). `config.env` n'est jamais dans le dépôt. |
 
@@ -176,6 +181,8 @@ Voir [`supabase/schema.sql`](../supabase/schema.sql) (script complet et comment�
 | Table | Rôle |
 |---|---|
 | `app_config` | Réglages : `fb_key_sha256` (empreinte de la clé VM), `vm_seen`, `vapid_public`, `vapid_private`. |
+| `fb_posts` | Publications, dates et liens Ouik issus des lectures Facebook. |
+| `fb_reads` | Journal des tentatives de lecture, conservé 60 jours. |
 | `shared_links` | Groupes ajoutés à la main, rattachés à l'appareil (`owner`), privés sauf si `public`. Masqués après leur date. |
 | `okal_groups` | Groupes vus sur Ouikalendar lors des recherches (lien, date), repris 7 jours dans le calendrier du mois. |
 | `ouik_orders` | État des groupes Ouik déjà vérifiés (annulé, inscrits, prix, dates). Effacé 75 jours après la dernière lecture. |
@@ -183,7 +190,7 @@ Voir [`supabase/schema.sql`](../supabase/schema.sql) (script complet et comment�
 | `vm_jobs` | File des lectures Ouikalendar (supprimées au bout d'un jour ; une demande non prise en 2 min est ignorée). |
 | `watches` | Groupes surveillés. |
 
-RLS activé partout sans politique : seul le relais (rôle service) lit et écrit. La VM n'accède qu'aux fonctions `vm_take_job`, `vm_finish_job`, `vm_watch_dates` (SECURITY DEFINER, clé vérifiée par sha256).
+RLS activé partout sans politique : seul le relais (rôle service) lit et écrit. La VM n'accède qu'aux fonctions `vm_take_job`, `vm_finish_job`, `vm_watch_dates` et `vm_take_fb` (SECURITY DEFINER, clé vérifiée par sha256).
 
 ---
 
@@ -197,7 +204,63 @@ RLS activé partout sans politique : seul le relais (rôle service) lit et écri
 | Forum Skipass | Page des sujets de Serre Chevalier, sujets « ouik / forfait / groupe » (6 max) | Sujets dont le dernier message date d'avant 2026 ignorés. |
 | Recherche web | API Brave Search (secret `BRAVE_API_KEY`), 3 requêtes, 8 pages lues max | Facebook exclu. |
 | Groupes ajoutés à la main | Table `shared_links` | Partage Android, raccourci iPhone, formulaire « Ajouter un groupe Ouik reçu par message ». Chaque appareil voit les siens + ceux que d'autres ont choisi de montrer à tous. |
-| Groupe Facebook « Ouik Serre Chevalier » (public, 12,7 K membres) | Lu **sans compte**, comme un visiteur, **à tour de rôle par la VM du bureau** (gratuit, `vm/facebook_reader.py`, navigateur invisible sans profil) **et par Apify** (`apify/facebook-groups-scraper`, clé `apify_token`) tant qu'il reste du crédit Apify. Planification pg_cron inchangée : jeudi, vendredi, samedi à 7h, 13h, 17h-22h ; les autres jours à 12h et 17h (créneaux non repères sautés sans recherche depuis 3 h ni groupe surveillé dans les 3 jours). `fb_refresh_call()` → `POST /search/fb-refresh` → `fbRead()` choisit la source (`fb_next_source` alterne « vm » / « apify ») : **VM** → demande déposée (`fb_vm_request`), prise par la VM via `vm_take_fb` (avec les publications des 4 derniers jours déjà connues), lecture du fil jusqu'à retomber sur 3 publications connues (30 défilements, 2 min 30 au plus), envoi sur `POST /search/fb-report` (clé de la VM) ; **Apify** → publications parues depuis la plus récente déjà lue (filtre `onlyPostsNewerThan`, 30 au plus). Une publication déjà lue par l'autre source (même lien) n'est pas ajoutée deux fois. Crédit Apify : API `users/me/limits` du compte, arrêt à 0,30 $ de la limite ou dès une erreur de quota, jusqu'à la fin du cycle (`apify_out`). **Lecture à la demande** pendant une recherche (route `/search/vm`) si la dernière lecture et la dernière tentative ont plus de 20 min, même alternance. **Surveillance** : chaque lecture est notée dans `fb_reads` (source, nouvelles publications, erreur). VM bloquée par Facebook ou en erreur → pause de 55 min (nouvel essai au créneau suivant) ; en cas de page de connexion, la VM refait un essai 20 s plus tard avant d'abandonner ; profil de navigateur sans compte gardé dans `vm/fb-profile` ; dans les deux cas Apify lit tout de suite à sa place sur un créneau. Alertes (affichées dans l'encadré Facebook de l'appli et envoyées en notification à l'administrateur, une par type toutes les 12 h) : VM bloquée, VM en erreur, VM éteinte, groupe non lu depuis 26 h, crédit Apify épuisé. Pour recevoir les alertes : ouvrir une fois `https://ebarraud.github.io/OuikFinder/?alertes=<clé de la VM>` et toucher le bouton. État détaillé : `GET /search/fb-health?key=<clé de la VM>`. Coût Apify : ≈ 0,005 à 0,007 $ par nouvelle publication ; en décembre 2026 le groupe publiait ≈ 30 messages par jour (jusqu'à 90 le vendredi), ce qui dépassait les 5 $ gratuits avec Apify seul. | Les liens Ouik trouvés sont vérifiés sur Ouik comme les autres ; les messages datés sans lien (« on est 4 pour le 20 janvier ») apparaissent dans « Groupes à rejoindre » avec « Voir le message ». Lecture sans compte : jugée conforme aux conditions de Meta par la justice américaine (Meta c. Bright Data, 2024). |
+| Groupe Facebook public « Ouik Serre Chevalier » | Lecture sans connexion à Facebook par la VM ou Apify. Les sources partagent la liste des publications et évitent les doublons par URL. | Le relais vérifie les liens sur Ouik. Les messages datés sans lien sont accessibles par « Voir le message ». |
+
+### Rotation Facebook et crédits Apify
+
+Le relais v44 prend deux décisions successives. `fb_next_source` indique si la prochaine lecture est prévue sur la VM ou sur Apify. Quand c’est au tour d’Apify, `fb_next_apify` indique le compte à essayer en premier (`1` par défaut, puis `2`). Les deux valeurs sont dans `app_config`. La rotation se poursuit entre deux requêtes.
+
+| Disponibilité | Lectures attendues en fonctionnement normal |
+|---|---|
+| VM et deux comptes | VM → Apify 1 → VM → Apify 2 |
+| VM et un seul compte utilisable | VM → compte disponible → VM |
+| VM indisponible | Les comptes utilisables prennent le relais à tour de rôle. |
+| Aucun compte utilisable | La VM assure les lectures si elle répond. Sinon, le journal indique `aucune`. |
+
+Le numéro annoncé est une **préférence**. Par exemple, avec `next = "apify"`, `nextAccount = 1` et le compte 1 en pause, le relais vérifie le compte 2 avant de lancer une lecture.
+
+#### Quand le groupe est-il lu ?
+
+- `pg_cron` appelle `fb_refresh_call()` puis `POST /search/fb-refresh`. Les horaires du schéma sont en UTC. En heure d’hiver à Paris, du jeudi au samedi, le relais est sollicité à 7 h 05 et à 13 h 05, puis toutes les heures de 17 h 05 à 22 h 05. Les autres jours, ils tombent à 12 h 05 et 17 h 05.
+- Du jeudi au samedi, les créneaux de 7 h, 13 h et 18 h sont systématiques. Les créneaux supplémentaires sont sautés sans recherche depuis trois heures ni surveillance active pour les trois prochains jours. Les deux créneaux des autres jours sont systématiques en hiver.
+- Une recherche sur `/search/vm` peut déclencher une lecture si la dernière réussite et la dernière tentative remontent toutes deux à au moins 20 minutes.
+- La VM reçoit `fb_vm_request` via `vm_take_fb`, lit les publications récentes et répond sur `/search/fb-report`. Si Facebook demande une connexion, le lecteur v13b réessaie après 20 secondes. En cas d’échec signalé, le relais suspend la VM pour Facebook pendant 55 minutes et tente immédiatement Apify sur un créneau planifié.
+- Apify exécute `apify/facebook-groups-scraper`. Une lecture normale demande au plus 30 publications avec `onlyPostsNewerThan`. Le verrou `fb_running` évite deux lancements simultanés. Il peut être repris après quatre minutes.
+
+#### Comment le relais gère-t-il le crédit ?
+
+1. Avant un lancement, le relais interroge `GET /v2/users/me/limits` avec la clé du compte envisagé. Si la clé est absente ou si la vérification échoue, il essaie l’autre compte.
+2. Le seuil de mise en pause est `min(maxMonthlyUsageUsd, 5) − 0,30` USD, soit 4,70 USD pour un plafond de 5 USD. Le relais demande une limite de 0,25 USD par lancement. Ces contrôles ne garantissent pas la gratuité.
+3. Quand le seuil est atteint ou que le lancement renvoie HTTP 402, le relais mémorise une échéance distincte dans `apify_out` ou `apify_out_2`. Il vérifie de nouveau le crédit au prochain tour après la fin du cycle, ou après une heure si la date manque. Une erreur 401 ou 403 fait essayer l’autre compte sans bloquer le premier pour tout le mois.
+4. Si la réponse se perd après le lancement, le relais évite une seconde exécution potentiellement facturable. Les alertes administrateur sont limitées à une par type toutes les 12 heures. Les alertes de crédit sont envoyées par notification. L’encadré de l’appli signale notamment une VM en erreur ou une dernière lecture vieille de plus de 26 heures.
+
+Pour activer les notifications administrateur, utiliser le paramètre `?alertes=<clé de la VM>` à l’ouverture de la PWA sur l’appareil prévu, puis toucher le bouton d’inscription. Cette URL contient un secret. Ne pas la partager ni la conserver dans l’historique.
+
+#### Contrôle sans collecte
+
+Envoyer `POST /search/fb-credits` avec les en-têtes du § 3 et la clé de planification dans le champ JSON `key`, depuis un environnement serveur de confiance. La réponse contient `vm.ok`, `next` et `accounts`. Examiner `accounts.one`, `accounts.two` et `accounts.nextAccount`. Une réponse HTTP 200 ne garantit pas que les deux comptes sont disponibles.
+
+| Valeur | Interprétation |
+|---|---|
+| `ok: true` | La consultation du budget a réussi. `usage` et `max` sont en USD et `endAt` indique la fin du cycle. |
+| `why: "budget"` | Compte en pause ou seuil atteint. La consommation peut être absente pendant la pause. |
+| `why: "absent"` | Clé non configurée. C’est normal si un seul compte est prévu. |
+| `why: "HTTP 401"` ou `"HTTP 403"` | Vérifier la validité et les droits du jeton concerné. |
+| `why: "contrôle impossible"` ou `"budget inconnu"` | L’API est inaccessible ou sa réponse ne permet pas de confirmer le budget. |
+
+#### Journal des lectures
+
+Dans l’éditeur SQL Supabase, cette requête affiche les dernières tentatives sans accéder aux secrets.
+
+```sql
+select at at time zone 'Europe/Paris' as heure_paris,
+       source, trigger, ok, posts, links, error
+from public.fb_reads
+order by at desc, id desc
+limit 16;
+```
+
+Lire du bas vers le haut. Les lignes réussies portent `vm`, `apify1` ou `apify2`. Les anciennes lignes Apify portent `apify`. Un échec du contrôle de crédit peut créer une ligne en erreur avant une réussite sur l’autre compte. Un compte déjà en pause peut être sauté sans ligne supplémentaire. `fb_last` conserve le libellé générique `apify` pour la PWA.
 
 ---
 
@@ -220,13 +283,10 @@ Le numéro s'affiche à côté du titre (« v33 ») et en bas du mode d'emploi. 
 3. GitHub Pages republie en ~1 min (Actions → « pages build and deployment »).
 
 ### Relais
-1. Modifier `supabase/functions/search/index.ts`, commit et push sur `main`.
-2. Redéployer la fonction `search` (outil Supabase ou CLI) avec **un seul fichier** `index.ts` :
-   ```ts
-   // SerreCheap – le code du relais est dans le dépôt GitHub (version figée par son identifiant de commit)
-   import "https://raw.githubusercontent.com/ebarraud/OuikFinder/<COMMIT>/supabase/functions/search/index.ts";
-   ```
-   `verify_jwt` = true. Remplacer `<COMMIT>` par l'identifiant complet du commit à mettre en ligne.
+1. Versionner le fichier complet `supabase/functions/search/index.ts` sur `main`. Conserver le commit de la version précédente pour un retour arrière.
+2. Déployer ce fichier comme point d’entrée `index.ts` de la fonction `search`, avec `verify_jwt = true`. La v44 ne demande ni migration SQL ni publication sur `gh-pages`.
+3. Comparer le fichier déployé au fichier du commit. Vérifier les crédits via `POST /search/fb-credits`, puis contrôler la prochaine lecture normale dans `fb_reads`.
+4. Pour revenir à un seul compte, retirer le secret `APIFY_TOKEN_2`. Pour rétablir la version précédente du relais, redéployer son fichier complet avec la vérification JWT activée.
 
 ### Base
 Changements de schéma : migration Supabase, puis reporter la modification dans `supabase/schema.sql`.
@@ -244,8 +304,13 @@ Changements de schéma : migration Supabase, puis reporter la modification dans 
 | Clé de la VM `OUIKFINDER_KEY` | `C:\OuikFinder\vm\config.env` ; empreinte sha256 dans `app_config.fb_key_sha256` | le dépôt |
 | Clé anon Supabase | `web/config.js`, `config.env` | — (publique par conception, protégée par RLS) |
 | Clé VAPID privée | `app_config.vapid_private` | le dépôt, l'appli |
+| Jeton Apify 1 | Valeur de `apify_token` dans `app_config` | le dépôt, la PWA, les journaux |
+| Jeton Apify 2 (facultatif) | Supabase → Edge Functions → Secrets → `APIFY_TOKEN_2` | le dépôt, la PWA, la VM |
+| Clé de planification | Valeur de `cron_secret` dans `app_config` | le dépôt, la PWA, les URL |
 | Clé Brave Search | Secret d'Edge Function `BRAVE_API_KEY` | le dépôt |
 | Clé service Supabase | Fournie automatiquement à la fonction (`SUPABASE_SERVICE_ROLE_KEY`) | partout ailleurs |
+
+Pour plusieurs comptes personnels, obtenir l’[autorisation d’Apify (§ 4.3)](https://docs.apify.com/legal/general-terms-and-conditions). Les deux jetons doivent permettre de consulter les limites et de lancer l’acteur. Le relais envoie chaque jeton Apify dans l’en-tête `Authorization`.
 
 Changer la clé de la VM : générer une nouvelle valeur, la mettre dans `config.env` sur la VM, mettre son sha256 dans `app_config.fb_key_sha256`, relancer `install.bat`.
 Changer les clés VAPID : `npx web-push generate-vapid-keys`, mettre à jour `app_config` **et** `web/config.js` ; les surveillances existantes devront être refaites.
@@ -285,6 +350,8 @@ Journaux : `C:\OuikFinder\vm\service.log` (VM) ; Supabase → Edge Functions →
 
 | Date | Version | Changement |
 |---|---|---|
+| 21/12/2026 | relais Supabase v44 | Rotation de deux comptes Apify, budgets indépendants, contrôle sans collecte par `POST /search/fb-credits` et journal par compte. PWA v40 inchangée. |
+| 19/12/2026 | lecteur v13b | Profil de visiteur conservé, nouvel essai après une demande de connexion et pause de 55 minutes. |
 | 19/12/2026 | lecteur v13 + relais + appli | Quota gratuit Apify dépassé : le groupe Facebook est lu à tour de rôle par la VM (sans compte) et par Apify tant qu'il reste du crédit. Surveillance (table `fb_reads`, alertes dans l'appli et en notification, route `/search/fb-health`). |
 | 15/12/2026 | appli v39 | Aide : bouton vers le site de Ouik pour créer un compte (pas d'adresse directe : fenêtre « Compte » → « J'y vais ! »). |
 | 15/12/2026 | appli v38 | Aide : forfaits payés pour d'autres personnes (tous à activer), ancienne carte réutilisée (le forfait présent est effacé, CGV art. 6). |
