@@ -267,6 +267,9 @@ Lire du bas vers le haut. Les lignes réussies portent `vm`, `apify1` ou `apify2
 ## 8. Déployer une modification
 
 ### Appli (web/)
+
+À chaque mise à jour fonctionnelle, y compris si seul le relais change, publier la version suivante de la PWA. Vérifier la version affichée, la date de Paris, `version.json`, les références JS/CSS et le cache dans les deux branches. Ajouter une entrée à l’historique. La numérotation Supabase reste indépendante.
+
 **Le plus simple :** `./deploy-web.sh` (version suivante) ou `./deploy-web.sh N "message"`. Le script augmente le numéro de version partout (`VERSION` et `VERSION_DATE` dans `app.js`, `web/version.json`, `?v=N` dans `index.html` et `sw.js`, cache `serrecheap-vN`), commit et push sur `main`, puis publie `web/` sur `gh-pages`. Un push sur `main` seul ne publie **rien**.
 
 Le numéro s'affiche à côté du titre (« v33 ») et en bas du mode d'emploi. À chaque ouverture, l'appli lit `version.json` sur le serveur : si la version publiée est plus récente, un bandeau « Nouvelle version vN disponible · Mettre à jour » apparaît (vide le cache et recharge).
@@ -326,6 +329,7 @@ Changer les clés VAPID : `npx web-push generate-vapid-keys`, mettre à jour `ap
 | `ok v10 : 2 groupe(s) dans le mois, 1 sur tes jours, 0 fiche(s) lue(s) – problèmes : …` | La fiche ne s'ouvre pas : le site a peut-être changé. Le détail est dans le statut et dans `service.log`. |
 | `… 0 sur tes jours – problèmes : cases lues : …` | Les groupes ne sont pas rattachés au bon jour : la structure du calendrier a changé (`div.group`, `data-outside-cell`). |
 | « relais : erreur 400 … cle invalide » dans `service.log` | `OUIKFINDER_KEY` de `config.env` ne correspond pas à `fb_key_sha256`. |
+| « Résultats partiels · Ouikalendar inaccessible » | La VM a reçu `ERR_NAME_NOT_RESOLVED`. Vérifier `Resolve-DnsName www.ouikalendar.fr` sur la VM, puis comparer avec un autre réseau. Les autres sources restent consultables. La prochaine recherche tente à nouveau Ouikalendar. |
 | Prix Ouik absents (« la source Ouik n'a pas répondu ») | API Ouik lente ou modifiée. Tester l'URL de l'API dans un navigateur. |
 | L'appli ne change pas après une mise à jour | Fermer complètement l'appli et la rouvrir ; vérifier que `?v=N` a bien été augmenté et que `gh-pages` a été republiée. |
 | Pas de notification | Permission refusée dans le navigateur ; sur iPhone, appli non ouverte depuis l'écran d'accueil ; VM pas en v10 (pas de relecture). Les erreurs d'envoi sont dans les journaux de la fonction (`push <code>`). |
@@ -350,6 +354,7 @@ Journaux : `C:\OuikFinder\vm\service.log` (VM) ; Supabase → Edge Functions →
 
 | Date | Version | Changement |
 |---|---|---|
+| 21/12/2026 | appli v41 | Signale les résultats partiels si le lecteur ne résout pas l’adresse d’Ouikalendar. Les groupes des autres sources restent visibles. Relais v44 inchangé. |
 | 21/12/2026 | relais Supabase v44 | Rotation de deux comptes Apify, budgets indépendants, contrôle sans collecte par `POST /search/fb-credits` et journal par compte. PWA v40 inchangée. |
 | 19/12/2026 | lecteur v13b | Profil de visiteur conservé, nouvel essai après une demande de connexion et pause de 55 minutes. |
 | 19/12/2026 | lecteur v13 + relais + appli | Quota gratuit Apify dépassé : le groupe Facebook est lu à tour de rôle par la VM (sans compte) et par Apify tant qu'il reste du crédit. Surveillance (table `fb_reads`, alertes dans l'appli et en notification, route `/search/fb-health`). |

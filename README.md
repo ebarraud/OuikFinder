@@ -80,7 +80,7 @@ Quand les deux comptes sont disponibles, le cycle habituel est **VM → Apify 1 
 
 La première clé reste dans `app_config` sous `apify_token`. La seconde est facultative et se configure dans les secrets Supabase sous `APIFY_TOKEN_2`. Pour plusieurs comptes personnels, il faut [l’accord d’Apify (§ 4.3)](https://docs.apify.com/legal/general-terms-and-conditions). Ne jamais publier les clés.
 
-La version 44 concerne uniquement la fonction Supabase `search`. L’appli v40 continue d’afficher « Apify ». Le [journal des lectures](docs/technique.md#journal-des-lectures) distingue les deux comptes.
+La version 44 concerne uniquement la fonction Supabase `search`. L’appli v41 affiche « Apify » pour les deux comptes et signale les résultats partiels quand l’adresse d’Ouikalendar est introuvable. Le [journal des lectures](docs/technique.md#journal-des-lectures) distingue les deux comptes.
 
 ## Dossiers
 
